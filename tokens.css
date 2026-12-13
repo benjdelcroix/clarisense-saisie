@@ -1,0 +1,103 @@
+/* ClariSense — generated from tokens.json */
+:root, [data-theme="light"] {
+  --rose: #C9487D;
+  --rose-fort: #A8336A;
+  --rose-pale: #F7E8EE;
+  --action: #A8336A;
+  --on-action: #FFFFFF;
+  --encre: #15333F;
+  --ardoise: #61747D;
+  --fond: #FFFFFF;
+  --brume: #F5F9FA;
+  --trait: #DCE5E8;
+  --trait-controle: #768993;
+  --focus: #15333F;
+  --glyc-tres-bas: #8B1A1A;
+  --glyc-bas: #C62828;
+  --glyc-cible: #2A7449;
+  --glyc-haut: #8A5C00;
+  --glyc-tres-haut: #C2410C;
+  --glyc-bas-pale: #FDECEC;
+  --glyc-cible-pale: #E9F5EE;
+  --glyc-haut-pale: #FDF4DC;
+  --serie-capteur: var(--encre);
+  --serie-capteur-hors-cible: var(--glyc-bas);
+  --serie-sang: var(--encre);
+  --serie-reception: #397ED0;
+  --serie-incertitude: #EAF1FA;
+  --serie-modele-b: #8272A9;
+  --ruban-tres-bas: #5E0B0B;
+  --ruban-bas: #C62828;
+  --ruban-cible: #7DBE97;
+  --ruban-haut: #F2C94C;
+  --ruban-tres-haut: #FBE6B0;
+  --ruban-motif: #61747D;
+  --ombre-carte: 0 1px 2px rgba(21,51,63,0.08), 0 4px 12px rgba(21,51,63,0.06);
+}
+[data-theme="dark"] {
+  --rose: #E67BA6;
+  --rose-fort: #F19CBF;
+  --rose-pale: #3A1A2A;
+  --action: #E67BA6;
+  --on-action: #0B1A20;
+  --encre: #E8F0F2;
+  --ardoise: #9DB0B8;
+  --fond: #0B1A20;
+  --brume: #12262E;
+  --trait: #24414C;
+  --trait-controle: #6F8A96;
+  --focus: #F19CBF;
+  --glyc-tres-bas: #FFB4AB;
+  --glyc-bas: #FF8A80;
+  --glyc-cible: #6FCF97;
+  --glyc-haut: #F2C94C;
+  --glyc-tres-haut: #F6A05A;
+  --glyc-bas-pale: #2A1416;
+  --glyc-cible-pale: #10261B;
+  --glyc-haut-pale: #2B240E;
+  --serie-capteur: var(--encre);
+  --serie-capteur-hors-cible: #FF6B4D;
+  --serie-sang: var(--encre);
+  --serie-reception: #7FB2F0;
+  --serie-incertitude: #16283F;
+  --serie-modele-b: #B3A6D9;
+  --ruban-tres-bas: #FFD5CF;
+  --ruban-bas: #FF8A80;
+  --ruban-cible: #3E8A5E;
+  --ruban-haut: #7A6420;
+  --ruban-tres-haut: #3D3318;
+  --ruban-motif: #9DB0B8;
+  --ombre-carte: 0 1px 2px rgba(0,0,0,0.5);
+}
+:root {
+  --esp-1: 4px;
+  --esp-2: 8px;
+  --esp-3: 12px;
+  --esp-4: 16px;
+  --esp-6: 24px;
+  --esp-8: 32px;
+  --esp-12: 48px;
+  --esp-16: 64px;
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 16px;
+  --r-icone: 21.5%;
+  --r-pilule: 999px;
+  --cible-min: 44px;
+  --cible-nuit: 56px;
+  --font-sans: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-logo: "DejaVu Sans", Verdana, sans-serif;
+}
+.titre-xl { font-family: var(--font-sans); font-size: 40px; line-height: 44px; font-weight: 700; }
+.titre-l { font-family: var(--font-sans); font-size: 32px; line-height: 38px; font-weight: 700; }
+.titre-m { font-family: var(--font-sans); font-size: 24px; line-height: 30px; font-weight: 700; }
+.titre-s { font-family: var(--font-sans); font-size: 19px; line-height: 26px; font-weight: 700; }
+.surtitre { font-family: var(--font-sans); font-size: 13px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; }
+.corps { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 400; }
+.corps-s { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 13px; line-height: 16px; font-weight: 700; }
+.legende { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.valeur-xl { font-family: var(--font-sans); font-size: 56px; line-height: 56px; font-weight: 700; }
+.valeur-m { font-family: var(--font-sans); font-size: 24px; line-height: 28px; font-weight: 700; }
+.donnee { font-family: var(--font-mono); font-size: 14px; line-height: 20px; font-weight: 400; }

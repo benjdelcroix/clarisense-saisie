@@ -1,0 +1,163 @@
+/* Couleurs : tokens.css (copie de design/charte/project/tokens.css, ne pas éditer ici). */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--fond); color: var(--encre);
+  font-family: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px; line-height: 24px;
+  display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, textarea { font: inherit; color: inherit; }
+
+.entete { padding: calc(env(safe-area-inset-top) + 8px) 20px 8px; flex: none; }
+.ligne-logo { display: flex; justify-content: space-between; align-items: center; }
+.logotype { font-size: 22px; font-weight: 700; }
+.clari { color: var(--rose); }
+.appareil { font-size: 13px; font-weight: 700; color: var(--ardoise); }
+.bandeau, .conseil {
+  margin: 8px 0 0; padding: 8px 14px; font-size: 14px; line-height: 20px;
+  background: var(--brume); border: 1px solid var(--trait); border-radius: 12px;
+}
+.conseil { background: var(--rose-pale); border-color: var(--rose-fort); }
+
+main { flex: 1; overflow-y: auto; padding: 4px 20px 24px; -webkit-overflow-scrolling: touch; }
+h1 { font-size: 24px; line-height: 30px; margin: 8px 0 4px; }
+.section { margin-top: 20px; }
+.section > .titre { font-size: 13px; line-height: 16px; font-weight: 700; color: var(--ardoise); margin-bottom: 10px; }
+.puces { display: flex; flex-wrap: wrap; gap: 8px; }
+.puce {
+  min-height: 48px; padding: 0 18px; border-radius: 999px; background: var(--fond);
+  border: 1px solid var(--trait-controle); font-weight: 700; cursor: pointer;
+}
+.puce[aria-pressed="true"] { background: var(--rose-pale); border: 2px solid var(--encre); }
+.puce[aria-pressed="true"]::before { content: "✓ "; }
+.champ {
+  width: 100%; min-height: 52px; padding: 12px 14px; margin-top: 10px; border-radius: 6px;
+  border: 1px solid var(--trait-controle); background: var(--fond); font-size: 17px;
+}
+.champ.gros { font-size: 20px; font-weight: 700; }
+.champ::placeholder { font-weight: 400; color: var(--ardoise); opacity: 1; }
+.champ:focus, .puce:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+textarea.champ { resize: vertical; }
+.aide { color: var(--ardoise); font-size: 14px; margin: 8px 0 0; }
+.precision { margin-top: 10px; }
+.precision .puce { min-height: 40px; padding: 0 14px; font-size: 14px; }
+
+.pied {
+  flex: none; padding: 10px 20px; background: var(--fond);
+  box-shadow: 0 -2px 8px rgba(21, 51, 63, 0.08); border-top: 1px solid var(--trait);
+}
+.erreur { margin: 0 0 6px; color: var(--ardoise); font-size: 14px; min-height: 0; }
+.erreur:empty { display: none; }
+.bouton-principal {
+  width: 100%; height: 56px; border: 0; border-radius: 999px; background: var(--action); color: var(--on-action);
+  font-weight: 700; font-size: 17px; cursor: pointer;
+}
+.bouton-principal:disabled { background: var(--trait); color: var(--ardoise); cursor: default; }
+.bouton-texte { background: none; border: 0; color: var(--rose-fort); font-weight: 700; padding: 10px; cursor: pointer; }
+
+.onglets {
+  flex: none; display: flex; background: var(--brume); border-top: 1px solid var(--trait);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.onglets button {
+  flex: 1; border: 0; background: none; padding: 8px 0 10px; font-size: 14px; font-weight: 700; color: var(--ardoise);
+  display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+}
+.onglets .icone { font-size: 20px; line-height: 28px; width: 64px; border-radius: 999px; }
+.onglets button[aria-current="page"] { color: var(--encre); }
+.onglets button[aria-current="page"] .icone { background: var(--rose-pale); color: var(--rose-fort); }
+
+.carte { background: var(--brume); border: 1px solid var(--trait); border-radius: 16px; padding: 16px; margin: 12px 0; }
+.carte .titre-carte { display: flex; justify-content: space-between; align-items: center; font-size: 19px; font-weight: 700; }
+.carte p { margin: 6px 0; font-size: 14px; line-height: 20px; }
+.ancien { color: var(--ardoise); font-weight: 700; } /* jamais le rose comme couleur d'alerte (charte) */
+.discret { color: var(--ardoise); }
+.jour { font-size: 13px; font-weight: 700; color: var(--ardoise); margin: 18px 0 4px; }
+.jour::first-letter { text-transform: uppercase; }
+.ligne { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--trait); }
+.ligne .heure { font-family: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, monospace; width: 64px; flex: none; }
+.ligne .corps { flex: 1; cursor: pointer; }
+.ligne .sous { color: var(--ardoise); font-size: 14px; line-height: 20px; }
+.ligne .suppr { background: none; border: 0; font-size: 20px; color: var(--ardoise); padding: 8px; cursor: pointer; }
+
+.snackbar {
+  position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 150px);
+  background: var(--encre); color: var(--fond); border-radius: 8px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 12px; font-size: 15px; z-index: 10;
+}
+.snackbar span { flex: 1; }
+body.journal .snackbar { bottom: calc(env(safe-area-inset-bottom) + 84px); }
+.snackbar button { background: none; border: 0; color: var(--rose-pale); font-weight: 700; font-size: 16px; padding: 6px; }
+[data-theme="dark"] .snackbar button { color: var(--rose); }
+
+dialog { border: 0; border-radius: 24px; padding: 24px; background: var(--brume); color: var(--encre); width: min(92vw, 420px); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog h2 { margin: 0 0 8px; font-size: 22px; }
+dialog p { color: var(--ardoise); }
+dialog .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+/* Aliments d'un repas (bibliothèque apprise, favoris) */
+.aliment { border: 1px solid var(--trait); border-radius: 12px; padding: 10px; margin-top: 10px; background: var(--brume); }
+.aliment-haut { display: flex; gap: 6px; align-items: center; }
+.aliment-haut .champ { flex: 1; }
+.aliment-valeurs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.aliment-valeurs label { font-size: 13px; font-weight: 700; color: var(--ardoise); display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
+.aliment-valeurs .champ { min-width: 0; }
+.etoile { min-width: 48px; min-height: 48px; border: none; background: none; font-size: 24px; color: var(--rose-fort); cursor: pointer; }
+.etoile:disabled { opacity: .35; }
+.total-aliments { font-size: 22px; font-weight: 700; margin: 0; }
+.aliment .suppr { background: none; border: 0; font-size: 20px; color: var(--ardoise); min-width: 44px; min-height: 48px; cursor: pointer; }
+
+/* Heure tapée (D76), composant cs-heure de la charte (design/charte/project/components/bundle.css) */
+.cs-heure { display: grid; gap: 6px; margin-bottom: 10px; }
+.cs-heure__ligne { display: flex; gap: 8px; align-items: center; }
+.cs-heure__champ { font: 700 30px/1 var(--font-mono); letter-spacing: .02em; color: var(--encre); background: var(--fond);
+  min-height: var(--cible-nuit); width: 132px; box-sizing: border-box; padding: 0 12px; text-align: center;
+  border: 3px solid var(--encre); border-radius: var(--r-m); font-variant-numeric: tabular-nums; }
+.cs-heure__ligne .puce { min-height: var(--cible-nuit); }
+
+/* Correction en cours : bandeau fixé en haut de l'écran (type verrouillé, B1) */
+.bandeau-correction {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 4px -20px 0; padding: 6px 12px 6px 20px;
+  background: var(--brume); border-bottom: 2px solid var(--encre); font-weight: 700;
+}
+.bandeau-correction span { flex: 1; }
+.bandeau-correction .bouton-texte { min-height: 48px; }
+
+/* Nuit (I8, I9) : pas de grands aplats clairs, l'action principale passe en contour ; cibles de 56 px. */
+[data-theme="dark"] .bouton-principal { background: transparent; color: var(--encre); border: 2px solid var(--encre); }
+[data-theme="dark"] .bouton-principal:disabled { background: transparent; color: var(--ardoise); border-color: var(--trait); }
+[data-theme="dark"] .snackbar { background: var(--brume); color: var(--encre); border: 1px solid var(--trait-controle); }
+[data-theme="dark"] .snackbar button { color: var(--rose-fort); }
+[data-theme="dark"] .puce,
+[data-theme="dark"] .precision .puce,
+[data-theme="dark"] .snackbar button,
+[data-theme="dark"] .bouton-texte,
+[data-theme="dark"] .etoile { min-height: var(--cible-nuit); }
+[data-theme="dark"] .ligne .suppr,
+[data-theme="dark"] .aliment .suppr { min-width: var(--cible-nuit); min-height: var(--cible-nuit); }
+
+/* D81, D82 : resucrage, repas détaillé, fiches aliments */
+.rangee-fixe { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; align-items: center; height: 64px; -webkit-overflow-scrolling: touch; }
+.rangee-fixe .puce { flex: none; white-space: nowrap; }
+.signal { margin: 10px 0 0; padding: 10px 14px; border: 2px solid var(--encre); border-radius: var(--r-m); font-size: 14px; line-height: 20px; }
+.segments { display: flex; gap: 4px; margin: 8px 0 4px; padding: 4px; background: var(--brume); border-radius: 999px; }
+.segment { flex: 1; min-height: 48px; border: 0; border-radius: 999px; background: none; font-weight: 700; color: var(--ardoise); cursor: pointer; }
+.segment[aria-selected="true"] { background: var(--fond); color: var(--encre); border: 2px solid var(--encre); }
+.nom-aliment { flex: 1; min-height: 48px; text-align: left; background: none; border: 0; padding: 0; font-weight: 700; font-size: 17px; cursor: pointer; }
+.poids-label { display: flex; align-items: center; gap: 4px; font-weight: 700; }
+.poids-label .champ { width: 88px; margin-top: 0; text-align: right; font-size: 18px; font-weight: 700; }
+.provenance { font-size: 13px; line-height: 18px; color: var(--ardoise); }
+.aliment .discret { font-size: 14px; }
+.choix-aliments { margin-top: 10px; }
+.resultats { display: grid; gap: 6px; margin-top: 6px; }
+.resultat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 8px 14px; text-align: left;
+  background: var(--fond); border: 1px solid var(--trait-controle); border-radius: var(--r-m); font-weight: 700; cursor: pointer; }
+.resultat.nouveau { border-style: dashed; }
+.actions-fiche { display: grid; gap: 8px; margin-top: 24px; }
+.pied-total { margin: 0 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; }
+.ligne .etoile { flex: none; }
+[data-theme="dark"] .segment, [data-theme="dark"] .resultat, [data-theme="dark"] .nom-aliment { min-height: var(--cible-nuit); }

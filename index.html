@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ClariSense Saisie</title>
+  <meta name="description" content="Carnet de recherche ClariSense">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ClariSense">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0B1A20" media="(prefers-color-scheme: dark)">
+  <meta name="robots" content="noindex">
+  <meta name="google" content="notranslate">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="entete">
+    <div class="ligne-logo">
+      <span class="logotype"><span class="clari">Clari</span>Sense</span>
+      <span id="nom-appareil" class="appareil"></span>
+    </div>
+    <p class="bandeau"><b>Carnet de recherche.</b> Ne remplace pas les alarmes du capteur ni les consignes de soins.</p>
+    <p id="conseil-installation" class="conseil" hidden></p>
+  </header>
+  <main id="ecran"></main>
+  <div id="pied-noter" class="pied" hidden>
+    <p id="pied-total" class="pied-total" hidden></p>
+    <p id="erreur" class="erreur"></p>
+    <button id="enregistrer" class="bouton-principal" type="button">Enregistrer</button>
+  </div>
+  <nav class="onglets">
+    <button type="button" data-onglet="noter"><span class="icone">＋</span>Noter</button>
+    <button type="button" data-onglet="journal"><span class="icone">☰</span>Journal</button>
+  </nav>
+  <div id="snackbar" class="snackbar" hidden><span id="snackbar-texte"></span><button id="snackbar-action" type="button">Annuler</button></div>
+  <dialog id="dialogue-nom">
+    <form method="dialog">
+      <h2>Qui utilise ce téléphone ?</h2>
+      <p>Ce nom accompagne chaque saisie dans l'export, pour savoir quel téléphone l'a notée.</p>
+      <input id="champ-nom" class="champ" maxlength="20" placeholder="Ex. Papa, Maman" autocomplete="off" required>
+      <div class="actions"><button class="bouton-texte" value="ok">Valider</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

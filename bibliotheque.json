@@ -1,0 +1,36 @@
+{
+ "schema": "bibliotheque-commune-1",
+ "genere_le": "2026-12-13T14:45:07Z",
+ "aliments": [
+  {
+   "nom": "Actimel fraise",
+   "glucides_100g": 10.2,
+   "sucres_100g": null
+  },
+  {
+   "nom": "Actimel noix de coco",
+   "glucides_100g": 9.6,
+   "sucres_100g": null
+  },
+  {
+   "nom": "Céréales Grainea Repère",
+   "glucides_100g": 68.0,
+   "sucres_100g": null
+  },
+  {
+   "nom": "Pâte de fruits sport",
+   "glucides_100g": 80.0,
+   "sucres_100g": 74.0
+  },
+  {
+   "nom": "Pâte de fruits standard",
+   "glucides_100g": 78.0,
+   "sucres_100g": 66.0
+  },
+  {
+   "nom": "Sirop de glucose",
+   "glucides_100g": 80.0,
+   "sucres_100g": 80.0
+  }
+ ]
+}
