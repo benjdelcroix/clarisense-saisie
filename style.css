@@ -49,13 +49,22 @@ textarea.champ { resize: vertical; }
   flex: none; padding: 10px 20px; background: var(--fond);
   box-shadow: 0 -2px 8px rgba(21, 51, 63, 0.08); border-top: 1px solid var(--trait);
 }
-.erreur { margin: 0 0 6px; color: var(--ardoise); font-size: 14px; min-height: 0; }
+.erreur { margin: 0 0 6px; color: var(--encre); font-size: 15px; font-weight: 700; min-height: 0; }
 .erreur:empty { display: none; }
 .bouton-principal {
   width: 100%; height: 56px; border: 0; border-radius: 999px; background: var(--action); color: var(--on-action);
   font-weight: 700; font-size: 17px; cursor: pointer;
 }
 .bouton-principal:disabled { background: var(--trait); color: var(--ardoise); cursor: default; }
+/* Bouton Enregistrer du pied : trois états visibles d'un coup d'œil (à compléter, prêt, enregistré). */
+#enregistrer[data-etat="incomplet"] { background: var(--brume); color: var(--ardoise); border: 2px dashed var(--trait-controle); }
+#enregistrer[data-etat="enregistre"] { background: var(--encre); color: var(--fond); border: 0; }
+/* Saisie en cours pas encore enregistrée */
+.en-cours { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 6px 6px 6px 14px; border: 2px solid var(--action);
+  border-radius: var(--r-m); background: var(--rose-pale); font-weight: 700; font-size: 15px; }
+.en-cours span { flex: 1; }
+.onglets button.a-reprendre .icone { box-shadow: inset 0 0 0 2px var(--action); }
+.onglets button.a-reprendre::after { content: "en cours"; font-size: 13px; color: var(--rose-fort); }
 .bouton-texte { background: none; border: 0; color: var(--rose-fort); font-weight: 700; padding: 10px; cursor: pointer; }
 
 .onglets {
@@ -130,6 +139,10 @@ dialog .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 /* Nuit (I8, I9) : pas de grands aplats clairs, l'action principale passe en contour ; cibles de 56 px. */
 [data-theme="dark"] .bouton-principal { background: transparent; color: var(--encre); border: 2px solid var(--encre); }
 [data-theme="dark"] .bouton-principal:disabled { background: transparent; color: var(--ardoise); border-color: var(--trait); }
+/* Nuit : prêt = contour et texte roses sur fond rose sombre ; à compléter = pointillé gris ; enregistré = contour clair épais ✓ */
+[data-theme="dark"] #enregistrer[data-etat="pret"] { background: var(--rose-pale); color: var(--rose-fort); border: 3px solid var(--action); }
+[data-theme="dark"] #enregistrer[data-etat="incomplet"] { background: transparent; color: var(--ardoise); border: 2px dashed var(--trait-controle); }
+[data-theme="dark"] #enregistrer[data-etat="enregistre"] { background: var(--brume); color: var(--encre); border: 3px solid var(--encre); }
 [data-theme="dark"] .snackbar { background: var(--brume); color: var(--encre); border: 1px solid var(--trait-controle); }
 [data-theme="dark"] .snackbar button { color: var(--rose-fort); }
 [data-theme="dark"] .puce,

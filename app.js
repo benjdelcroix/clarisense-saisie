@@ -7,6 +7,7 @@ import { glucidesAliment, totalGlucides, lireCommune, grammes } from "./aliments
 import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrigerFiche, alimentDuRepas, migrer, trier, chercher,
   homonyme } from "./fiches.js";
 import { lireHeure, instantDe, maintenant } from "./heure.js";
+import { brouillon, aGarder } from "./brouillon.js";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,8 @@ let sousJournal = "journal"; // « Journal » ou « Mes aliments » (D82)
 let edition = null; // saisie en cours de correction
 let ficheOuverte = null; // fiche aliment en cours d'édition : { b: brouillon, fiche, retour }
 let f = formVide();
+let repris = null; // brouillon repris au lancement : { commenceLe }
+let confirmeJusqua = 0; // bouton « ✓ Enregistré » affiché jusqu'à cet instant
 
 // Heure de l'événement : figée à l'ouverture de l'écran (D76), jamais l'heure du clic sur Enregistrer.
 // jour = null : aujourd'hui, ou la veille si l'heure tapée est postérieure à maintenant ; sinon une date choisie.
@@ -167,6 +170,9 @@ function vueNoter() {
       + ". La correction garde l'ancienne version. Pour changer de type, supprimez la saisie et notez-la à nouveau."),
   ] : [
     el("h1", {}, "Noter"),
+    repris && f.groupe ? el("div", { class: "en-cours", role: "status" },
+      el("span", {}, `Saisie reprise, commencée à ${fmtHeure.format(repris.commenceLe)}. Pas encore enregistrée.`),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => abandonner("noter") }, "Effacer")) : null,
     section("Quoi ?", puces(GROUPES.map(([k, lib]) => puce(lib, g === k, () => {
       if (g !== k) changer({ ...formVide(), groupe: k, heure: f.heure, jour: f.jour, heureTouchee: f.heureTouchee, precision: f.precision });
     })))),
@@ -374,7 +380,7 @@ function enregistrerFiche() {
 
 function vueFiche() {
   const { fiche, b } = ficheOuverte;
-  const maj = (k) => (e) => { if (k !== "nom") filtreDecimal(e); b[k] = e.target.value; };
+  const maj = (k) => (e) => { if (k !== "nom") filtreDecimal(e); b[k] = e.target.value; garderBrouillon(); };
   const changerB = (m) => { Object.assign(b, m); render(); };
   const entree = (k, placeholder, numerique) => {
     const n = el("input", { type: "text", class: "champ" + (k === "nom" ? " gros" : ""), placeholder, "aria-label": placeholder, autocomplete: "off",
@@ -393,7 +399,7 @@ function vueFiche() {
       .filter(([k]) => k !== "base_commune" || b.source === "base_commune")
       .map(([k, lib]) => puce(lib, b.source === k, () => changerB({ source: k, date: k === "declaration" ? "" : b.date || local(Date.now(), ZONE).date }))))),
     b.source !== "declaration" ? section("Date de la source", el("input", { type: "date", class: "champ", "aria-label": "Date de la source",
-      max: local(Date.now(), ZONE).date, value: b.date, oninput: (e) => { b.date = e.target.value; } })) : null,
+      max: local(Date.now(), ZONE).date, value: b.date, oninput: (e) => { b.date = e.target.value; garderBrouillon(); } })) : null,
     section("Favori", puces(puce("★ Favori", b.favori, () => changerB({ favori: !b.favori })))),
     ficheOuverte.erreur ? el("p", { class: "signal", role: "alert" }, ficheOuverte.erreur) : null,
     el("div", { class: "actions-fiche" },
@@ -411,10 +417,17 @@ function majPied() {
   majAliments();
   const e = erreur(now);
   $("erreur").textContent = f.groupe ? e || "" : "";
-  $("enregistrer").disabled = !!e;
+  const bouton = $("enregistrer");
   const i = instantChoisi(now);
   const quand = i != null ? `${f.precision !== "exacte" ? "≈ " : ""}${jourLibelle(i) === "aujourd'hui" ? "" : jourLibelle(i) + " "}${fmtHeure.format(i)}` : "";
-  $("enregistrer").textContent = `${edition ? "Enregistrer la correction" : "Enregistrer"}${quand ? " · " + quand : ""}`;
+  // Trois états bien distincts : à compléter (gris, pointillé), prêt (rose), enregistré (✓, 3 s).
+  if (now < confirmeJusqua && !f.groupe) {
+    bouton.disabled = true; bouton.dataset.etat = "enregistre"; bouton.textContent = "✓ Enregistré";
+  } else {
+    bouton.disabled = !!e; bouton.dataset.etat = e ? "incomplet" : "pret";
+    bouton.textContent = `${e && f.groupe ? "À compléter" : edition ? "Enregistrer la correction" : "Enregistrer"}${quand ? " · " + quand : ""}`;
+  }
+  garderBrouillon();
   const pour = $("pour");
   if (pour) pour.textContent = i != null ? `Pour ${f.precision !== "exacte" ? "≈ " : ""}${jourLibelle(i)} ${fmtHeure.format(i)}` : "";
   const t = $("pied-total");
@@ -424,6 +437,15 @@ function majPied() {
     total = v != null ? `Total du repas : ${grammes(v)} g de glucides` : "Total : indiquez le poids de chaque aliment";
   } else if (f.groupe === "repas" && f.modeRepas === "total" && nombre(f.valeur) != null) total = `Total du repas : ${grammes(nombre(f.valeur))} g de glucides`;
   t.textContent = total || ""; t.hidden = !total;
+}
+
+/** Garde la saisie en cours sur le téléphone, ou l'efface quand il n'y a plus rien en cours. */
+function garderBrouillon() {
+  const fiche = ficheOuverte ? { fiche: ficheOuverte.fiche, retour: ficheOuverte.retour, b: ficheOuverte.b } : null;
+  if (aGarder(f, edition?.id, fiche)) brouillon.garder({ f, editionId: edition?.id ?? null, fiche }, Date.now());
+  else brouillon.effacer();
+  const noter = document.querySelector('.onglets button[data-onglet="noter"]');
+  if (noter) noter.classList.toggle("a-reprendre", !!(f.groupe || edition) && onglet !== "noter");
 }
 
 function enregistrer() {
@@ -449,7 +471,8 @@ function enregistrer() {
   };
   const enregistree = journal.enregistrer(s);
   const ancien = edition;
-  edition = null; f = formVide();
+  edition = null; f = formVide(); repris = null; brouillon.effacer();
+  confirmeJusqua = Date.now() + 3000; setTimeout(majPied, 3100);
   if (ancien) allerA("journal"); else { render(); $("ecran").scrollTop = 0; }
   snackbar(`${ancien ? "Corrigé" : "Enregistré"} · ${resume(s)}`, () => {
     if (ancien) journal.restaurer(ancien); else journal.supprimer(enregistree);
@@ -491,6 +514,21 @@ function vueMesAliments() {
 /** Resucrages récents sans motif (36 h) : relancés le matin dans le journal, sans jamais bloquer (D82). */
 const sansMotif = () => journal.courantes().filter((s) => s.type === "resucrage" && !s.motif && Date.now() - s.instant < 36 * 3600000);
 
+/** Ouvre une saisie en correction ; une autre saisie en cours n'est jamais perdue sans le demander. */
+function corrigerSaisie(s) {
+  if (edition?.id === s.id) { allerA("noter"); return; }
+  if ((f.groupe || edition) && !confirm("Une saisie en cours n'est pas encore enregistrée. L'abandonner pour corriger celle-ci ?")) { allerA("noter"); return; }
+  repris = null; edition = s; f = formDe(s); allerA("noter");
+}
+
+/** Rappel, dans le Journal, d'une saisie commencée et pas encore enregistrée. */
+function bandeauEnCours() {
+  if (!f.groupe && !edition) return null;
+  const lib = edition ? `Correction de ${fmtHeure.format(edition.instant)} pas encore enregistrée` : `${GROUPES.find(([k]) => k === f.groupe)?.[1] || "Saisie"} en cours, pas encore enregistré`;
+  return el("div", { class: "en-cours", role: "status" }, el("span", {}, lib),
+    el("button", { type: "button", class: "bouton-texte", onclick: () => allerA("noter") }, "Reprendre"));
+}
+
 function vueJournal() {
   const r = reglages.lire();
   const saisies = journal.courantes();
@@ -499,6 +537,7 @@ function vueJournal() {
   const ancien = dernier == null || Date.now() - dernier > 48 * 3600000;
   const manque = sansMotif();
   const blocs = [
+    bandeauEnCours(),
     el("div", { class: "carte" },
       el("div", { class: "titre-carte" }, `Ce téléphone : ${r.appareil || "?"}`,
         el("button", { type: "button", class: "bouton-texte", onclick: demanderNom }, "Renommer")),
@@ -508,7 +547,7 @@ function vueJournal() {
       el("p", { class: "discret" }, "L'export contient tout le journal de ce téléphone, corrections et suppressions comprises. Le refaire ne crée pas de doublon.")),
     manque.length ? el("div", { class: "carte" },
       el("p", {}, `${manque.length} resucrage${manque.length > 1 ? "s" : ""} sans motif. Facultatif : vous pouvez l'ajouter si vous vous en souvenez.`),
-      el("button", { type: "button", class: "bouton-texte", onclick: () => { edition = manque[0]; f = formDe(manque[0]); allerA("noter"); } },
+      el("button", { type: "button", class: "bouton-texte", onclick: () => corrigerSaisie(manque[0]) },
         `Compléter : ${fmtHeure.format(manque[0].instant)}, ${jourLibelle(manque[0].instant)}`)) : null,
   ];
   if (!saisies.length) blocs.push(el("p", { class: "discret" }, "Aucune saisie pour l'instant."));
@@ -523,7 +562,7 @@ function vueJournal() {
       s.modifieLe > s.saisiLe ? `corrigé le ${fmtQuand.format(s.modifieLe)}` : null].filter(Boolean).join(" · ");
     blocs.push(el("div", { class: "ligne" },
       el("span", { class: "heure" }, (s.precision && s.precision !== "exacte" ? "≈" : "") + fmtHeure.format(s.instant)),
-      el("div", { class: "corps", role: "button", tabindex: "0", onclick: () => { edition = s; f = formDe(s); allerA("noter"); } },
+      el("div", { class: "corps", role: "button", tabindex: "0", onclick: () => corrigerSaisie(s) },
         el("div", {}, resume(s)), sous ? el("div", { class: "sous" }, sous) : null),
       el("button", { type: "button", class: "suppr", "aria-label": "Supprimer", onclick: () => supprimer(s) }, "🗑")));
   }
@@ -586,7 +625,7 @@ function allerA(o) {
   onglet = o; render(); $("ecran").scrollTop = 0;
 }
 function abandonner(vers) {
-  edition = null; f = formVide();
+  edition = null; f = formVide(); repris = null; brouillon.effacer();
   allerA(vers);
 }
 
@@ -607,9 +646,8 @@ function render() {
 document.querySelectorAll(".onglets button").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.onglet === onglet) { if (ficheOuverte) { ficheOuverte = null; render(); } return; }
   ficheOuverte = null; // une fiche non enregistrée est abandonnée
-  // Quitter l'écran abandonne une correction en cours (rien n'est enregistré, l'id n'est jamais réutilisé).
-  if (edition) { abandonner(b.dataset.onglet); return; }
-  if (b.dataset.onglet === "journal" && !f.groupe) f = formVide();
+  // Changer d'onglet ne perd rien : la saisie (ou la correction) en cours reste gardée jusqu'à Enregistrer ou Abandonner.
+  if (b.dataset.onglet === "journal" && !f.groupe && !edition) f = formVide();
   allerA(b.dataset.onglet);
 }));
 $("enregistrer").addEventListener("click", enregistrer);
@@ -630,6 +668,8 @@ function theme() {
 sombre.addEventListener("change", theme); theme();
 
 setInterval(() => { theme(); if (onglet === "noter" && !ficheOuverte) { rafraichirHeure(); majPied(); } }, 15000);
+addEventListener("pagehide", garderBrouillon);
+document.addEventListener("visibilitychange", () => { if (document.hidden) garderBrouillon(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { theme(); if (onglet === "noter" && !ficheOuverte) { rafraichirHeure(); majPied(); } } });
 
 // installation : sur iPhone, l'app de l'écran d'accueil a son propre stockage, séparé de Safari
@@ -643,11 +683,23 @@ if (!installee) {
     : "<b>Avant de noter :</b> menu <b>⋮</b> de Chrome, puis « Ajouter à l'écran d'accueil » ou « Installer l'application ». Ouvrez ensuite ClariSense depuis l'écran d'accueil.";
 }
 
+/** Au lancement : reprend la saisie laissée en cours (app fermée par le téléphone, autre app, appel…). */
+function reprendreBrouillon() {
+  const b = brouillon.lire();
+  if (!b) return;
+  const ed = b.editionId ? journal.courantes().find((s) => s.id === b.editionId) : null;
+  if (b.editionId && !ed) { brouillon.effacer(); return; } // la saisie corrigée a été supprimée entre-temps
+  edition = ed; f = { ...formVide(), ...b.f };
+  if (b.fiche) ficheOuverte = { ...b.fiche, erreur: "" };
+  repris = { commenceLe: b.commenceLe };
+}
+
 // Premier lancement après la mise à jour : fiches créées à partir des repas et favoris déjà notés.
 if (!fiches.initialisee()) fiches.remplacerTout(migrer(journal.toutes(), reglages.lire().favoris || {}, () => crypto.randomUUID(), Date.now()));
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 demanderPersistance();
+reprendreBrouillon();
 render();
 chargerCommune();
 if (!reglages.lire().appareil) demanderNom();
