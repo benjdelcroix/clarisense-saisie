@@ -8,6 +8,7 @@ import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrige
   homonyme } from "./fiches.js";
 import { lireHeure, instantDe, maintenant } from "./heure.js";
 import { brouillon, aGarder } from "./brouillon.js";
+import { voixDisponible, ecouter, lireNombre } from "./voix.js";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
@@ -240,7 +241,8 @@ function vueResucrage() {
         : el("span", { class: "discret" }, "Aucun produit de resucrage : créez-en un, ou tapez les grammes ci-dessous.")),
       el("button", { type: "button", class: "bouton-texte", onclick: () => ouvrirFiche(null, { onglet: "noter", resucrage: true }) }, "+ Nouveau produit")),
     ...(f.aliments.length ? [section("Quantité donnée", ligneAliment(f.aliments[0], 0))] : [
-      section("GDG réellement pris (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })),
+      section("GDG réellement pris (grammes de glucides)", avecMicro(champ("valeur", "g de glucides", { numerique: true, gros: true }),
+        "GDG pris", "g de glucides (GDG)", (n) => changer({ valeur: txt(n) }))),
       section("Produit (facultatif)", champ("detail", "Produit"))]),
     section("Pourquoi ? (facultatif)", puces(MOTIFS.map((m) => puce(LIB_MOTIFS[m], f.motif === m, () => changer({ motif: f.motif === m ? "" : m }))))),
   ];
@@ -307,7 +309,8 @@ function vueRepas() {
     puce("Total en grammes", f.modeRepas === "total", () => changer({ modeRepas: "total" })),
     puce("Détail des aliments", f.modeRepas === "detail", () => changer({ modeRepas: "detail", choixOuverts: !f.aliments.length }))))];
   if (f.modeRepas === "total") {
-    blocs.push(section("GDG du repas (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })));
+    blocs.push(section("GDG du repas (grammes de glucides)", avecMicro(champ("valeur", "g de glucides", { numerique: true, gros: true }),
+      "GDG du repas", "g de glucides (GDG)", (n) => changer({ valeur: txt(n) }))));
     // rien ne se perd en silence : le détail déjà commencé est signalé
     const n = f.aliments.length;
     if (n) blocs.push(el("p", { class: "signal" }, (n === 1 ? "1 aliment détaillé ne sera pas enregistré" : `${n} aliments détaillés ne seront pas enregistrés`)
@@ -328,7 +331,9 @@ function ligneAliment(a0, i) {
   const boite = (par, libelle, unite) => el("label", { class: "lie", id: `alim-${i}-${par}-boite` },
     el("span", { class: "lie-titre" }, libelle),
     el("span", { class: "lie-ligne" }, el("input", { type: "text", class: "champ lie-champ" + (par === "poids" ? " poids" : ""), inputmode: "decimal",
-      autocomplete: "off", id: `alim-${i}-${par}`, "aria-label": `${libelle} de ${fiche.nom}`, value: a[CHAMP_PAR[par]], oninput: saisir(par) }), unite),
+      autocomplete: "off", id: `alim-${i}-${par}`, "aria-label": `${libelle} de ${fiche.nom}`, value: a[CHAMP_PAR[par]], oninput: saisir(par) }), unite,
+      boutonMicro(`${libelle} de ${fiche.nom}`, par === "portions" ? portion.nom : par === "glucides" ? "g de glucides (GDG)" : `g de ${fiche.nom}`,
+        (n) => { a.par = par; a[CHAMP_PAR[par]] = txt(n); render(); })),
     el("span", { class: "lie-etat", id: `alim-${i}-${par}-etat` }));
   const choisirPortion = (k) => {
     if (a.portion === k) { // portion retirée : le poids calculé devient la saisie
@@ -403,6 +408,44 @@ function majResultats() { const r = $("resultats"); if (r) r.replaceChildren(...
 function majAliments() {
   if (f.groupe !== "repas" && f.groupe !== "resucrage") return;
   f.aliments.forEach((a, i) => { if (a.par) majLiee(a, i); });
+}
+
+// ------------------------------------------------------------------ dictée d'un nombre (D89)
+// 🎤 à côté d'une case : l'app montre ce qu'elle a compris ; rien n'entre dans la case sans « Confirmer ».
+const avecMicro = (champ, libelle, unite, appliquer) => el("div", { class: "avec-micro" }, champ, boutonMicro(libelle, unite, appliquer));
+function boutonMicro(libelle, unite, appliquer) {
+  if (!voixDisponible()) return null;
+  return el("button", { type: "button", class: "micro", "aria-label": `Dicter : ${libelle}`, onclick: () => dicter(libelle, unite, appliquer) }, "🎤");
+}
+async function dicter(libelle, unite, appliquer) {
+  const d = $("dialogue-voix");
+  let lu = null;
+  $("voix-titre").textContent = `Dicter : ${libelle}`;
+  $("voix-confirmer").onclick = () => { d.close(); if (lu != null) appliquer(lu); };
+  $("voix-annuler").onclick = () => d.close();
+  $("voix-reessayer").onclick = () => ecoute();
+  if (!d.open) d.showModal();
+  async function ecoute() {
+    lu = null;
+    $("voix-confirmer").disabled = true; $("voix-reessayer").hidden = true;
+    $("voix-etat").textContent = "J'écoute… dites seulement le nombre.";
+    $("voix-entendu").textContent = ""; $("voix-valeur").textContent = ""; $("voix-info").textContent = "";
+    try {
+      const { textes, local } = await ecouter();
+      const n = lireNombre(textes[0]);
+      $("voix-entendu").textContent = `Entendu : « ${textes[0]} »`;
+      $("voix-info").textContent = local ? "Reconnu sur le téléphone." : "Reconnu par le service du téléphone (Google ou Apple), comme pour la dictée des messages.";
+      if (n == null || !(n > 0)) { $("voix-etat").textContent = "Pas de nombre sûr : réessayez, ou tapez-le."; }
+      else {
+        lu = n;
+        $("voix-etat").textContent = "Vérifiez avant de confirmer :";
+        $("voix-valeur").textContent = `${txt(n)} ${unite}`;
+        $("voix-confirmer").disabled = false;
+      }
+    } catch (e) { $("voix-etat").textContent = e.message; }
+    $("voix-reessayer").hidden = false;
+  }
+  ecoute();
 }
 
 // ------------------------------------------------------------------ fiche aliment (D81) : la seule place où l'on change ses valeurs

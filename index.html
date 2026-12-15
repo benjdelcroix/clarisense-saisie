@@ -39,6 +39,18 @@
     <button type="button" data-onglet="journal"><span class="icone">☰</span>Journal</button>
   </nav>
   <div id="snackbar" class="snackbar" hidden><span id="snackbar-texte"></span><button id="snackbar-action" type="button">Annuler</button></div>
+  <dialog id="dialogue-voix" class="dialogue-voix" aria-labelledby="voix-titre">
+    <h2 id="voix-titre">Dicter</h2>
+    <p id="voix-etat" class="aide" role="status"></p>
+    <p id="voix-entendu" class="voix-entendu"></p>
+    <p id="voix-valeur" class="voix-valeur"></p>
+    <p id="voix-info" class="discret"></p>
+    <div class="voix-actions">
+      <button id="voix-confirmer" type="button" class="bouton-principal">Confirmer</button>
+      <button id="voix-reessayer" type="button" class="bouton-texte">Réessayer</button>
+      <button id="voix-annuler" type="button" class="bouton-texte">Annuler</button>
+    </div>
+  </dialog>
   <dialog id="dialogue-nom">
     <form method="dialog">
       <h2>Qui utilise ce téléphone ?</h2>

@@ -192,3 +192,16 @@ dialog .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .portion-ligne .champ:first-child { flex: 1; }
 .portion-g { width: 90px; text-align: right; }
 .rangee-fixe.produits .puce.produit { min-height: 56px; font-size: 17px; }
+
+/* Dictée (D89) : 🎤 à côté des cases numériques ; vérification obligatoire avant que le nombre entre dans la case. */
+.micro { flex: none; width: 48px; height: 48px; border-radius: 999px; border: 2px solid var(--trait-controle); background: var(--fond);
+  font-size: 20px; cursor: pointer; }
+[data-theme="dark"] .micro { width: var(--cible-nuit); height: var(--cible-nuit); }
+.avec-micro { display: flex; align-items: center; gap: 8px; }
+.avec-micro .champ { flex: 1; }
+.dialogue-voix { border: 2px solid var(--encre); border-radius: var(--r-m); background: var(--fond); color: var(--encre); width: min(92vw, 380px); }
+.dialogue-voix::backdrop { background: rgba(11, 26, 32, .6); }
+.voix-entendu { font-size: 15px; margin: 8px 0 0; }
+.voix-valeur { font-size: 30px; line-height: 36px; font-weight: 700; margin: 8px 0; min-height: 36px; }
+.voix-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.voix-actions .bouton-texte { min-height: 48px; }
