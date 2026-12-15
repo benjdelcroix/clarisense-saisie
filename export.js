@@ -5,9 +5,11 @@
 // v2 = v1 + modifie_le_utc (trace des corrections) + precision_heure (exacte, 15min, 60min).
 // v3 = v2 + aliments (repas) : JSON [{nom, quantite_g, glucides_100g, sucres_100g}], valeurs saisies par le parent.
 // v4 = v3 + revision, supprime, total_tape, motif ; aliments avec identité de fiche (D81, D82, D83).
-import { resumeAliments } from "./aliments.js";
+// v5 = mêmes colonnes ; aliments aussi sur un resucrage, avec portion, glucides donnés et champ tapé (D85, D86).
+//      Jamais de photo dans l'export d'analyse.
+import { resumeAliments, glucidesAliment } from "./aliments.js";
 
-export const SCHEMA = "saisie-app-4";
+export const SCHEMA = "saisie-app-5";
 export const PRECISIONS = { exacte: "Heure exacte", "15min": "À 15 min près", "60min": "À l'heure près" };
 export const COLONNES = [
   "id", "appareil_id", "appareil", "type", "date", "heure", "instant_utc", "fin_utc", "valeur", "unite", "detail",
@@ -57,16 +59,26 @@ export function genererCsv(versions, appareilId, appareil, exporteLe, timeZone) 
       n(s.valeur), TYPES[s.type].unite, s.detail || "",
       n(s.intensite), s.profil || "", s.commentaire || "",
       utc(s.saisiLe), utc(exporteLe), SCHEMA, utc(s.modifieLe ?? s.saisiLe), s.precision || "exacte",
-      s.type === "repas" && s.aliments?.length ? JSON.stringify(s.aliments.map((a) => ({
-        aliment_id: a.aliment_id ?? null, fiche_version: a.fiche_version ?? 1, nom: a.nom,
-        etat_preparation: a.etat_preparation || "inconnu", quantite_g: a.quantite_g, glucides_100g: a.glucides_100g,
-        sucres_100g: a.sucres_100g ?? null, source_nutritionnelle: a.source_nutritionnelle || "declaration",
-        source_date: a.source_date ?? null }))) : "",
+      (s.type === "repas" || s.type === "resucrage") && s.aliments?.length ? JSON.stringify(s.aliments.map(alimentV5)) : "",
       String(s.revision || 1), s.supprime ? "1" : "0",
       s.type === "repas" ? n(s.totalTape) : "", s.type === "resucrage" && MOTIFS.includes(s.motif) ? s.motif : "",
     ].map(champ).join(","));
   });
   return lignes.join("\n") + "\n";
+}
+
+/** Aliment au format v5 ; les saisies notées avant la v5 (poids seul) sont complétées sans rien inventer. */
+function alimentV5(a) {
+  const portion = a.portion_nom != null && a.portion_g != null && a.nb_portions != null;
+  return {
+    aliment_id: a.aliment_id ?? null, fiche_version: a.fiche_version ?? 1, nom: a.nom, etat_preparation: a.etat_preparation || "inconnu",
+    portion_nom: portion ? a.portion_nom : null, portion_g: portion ? a.portion_g : null, nb_portions: portion ? a.nb_portions : null,
+    quantite_g: a.quantite_g, glucides_g: a.glucides_g ?? glucidesAliment(a), glucides_100g: a.glucides_100g,
+    sucres_100g: a.sucres_100g ?? null,
+    quantite_saisie_par: ["portions", "poids", "glucides"].includes(a.quantite_saisie_par) && (portion || a.quantite_saisie_par !== "portions")
+      ? a.quantite_saisie_par : "poids",
+    source_nutritionnelle: a.source_nutritionnelle || "declaration", source_date: a.source_date ?? null,
+  };
 }
 
 export function nomFichier(appareil, exporteLe, timeZone) {

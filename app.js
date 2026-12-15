@@ -3,7 +3,7 @@
 // Seul calcul affiché : glucides d'un aliment = poids × glucides pour 100 g de sa fiche. Aucune dose, aucun conseil.
 import { journal, reglages, demanderPersistance } from "./journal.js";
 import { genererCsv, nomFichier, resume, local, PRECISIONS, TYPES, MOTIFS } from "./export.js";
-import { glucidesAliment, totalGlucides, lireCommune, grammes } from "./aliments.js";
+import { totalGlucides, lireCommune, grammes, lier } from "./aliments.js";
 import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrigerFiche, alimentDuRepas, migrer, trier, chercher,
   homonyme } from "./fiches.js";
 import { lireHeure, instantDe, maintenant } from "./heure.js";
@@ -50,7 +50,30 @@ function formDe(s) {
     precision: s.precision || "exacte", motif: s.motif || "",
     modeRepas: s.type === "repas" ? (detail ? "detail" : "total") : null,
     // chaque aliment garde la copie de fiche enregistrée avec le repas (valeurs du jour du repas)
-    aliments: (s.aliments || []).map(({ quantite_g, ...fiche }) => ({ fiche, quantite: txt(quantite_g) })), choixOuverts: false };
+    aliments: (s.aliments || []).map(ligneDepuisCopie), choixOuverts: false };
+}
+
+// ------------------------------------------------------------------ ligne d'aliment liée (D85) : portions ⇄ poids ⇄ glucides
+// Ligne = { fiche, portions: [{nom, g}], portion: index | null, par: "poids" | "glucides" | "portions", poids, glucides, nb }.
+// Le champ tapé (par) fait foi ; les autres sont calculés et marqués « calculé ». Rien n'est prérempli.
+const ligneNeuve = (fiche) => ({ fiche, portions: fiche.portions || [], portion: null, par: "poids", poids: "", glucides: "", nb: "" });
+function ligneDepuisCopie(a) {
+  const { portion_nom, portion_g, nb_portions, quantite_g, glucides_g, quantite_saisie_par, ...fiche } = a;
+  const portions = [...(fiches.parId(fiche.aliment_id)?.portions || [])];
+  let portion = null;
+  if (portion_nom != null && portion_g != null) {
+    portion = portions.findIndex((p) => p.nom === portion_nom && p.g === portion_g);
+    if (portion < 0) { portions.push({ nom: portion_nom, g: portion_g }); portion = portions.length - 1; }
+  }
+  const par = quantite_saisie_par === "portions" && portion == null ? "poids" : quantite_saisie_par || "poids";
+  return { fiche, portions, portion, par, poids: txt(quantite_g), glucides: txt(glucides_g), nb: txt(nb_portions) };
+}
+/** Ancien brouillon (avant D85) : { fiche, quantite }. */
+const normaliser = (a) => (a.par ? a : { ...ligneNeuve(a.fiche), poids: a.quantite || "" });
+const CHAMP_PAR = { poids: "poids", glucides: "glucides", portions: "nb" };
+function calculLigne(a) {
+  const portion = a.portion != null ? a.portions[a.portion] : null;
+  return { ...lier(a.fiche.glucides_100g, a.par, nombre(a[CHAMP_PAR[a.par]]), portion), portion, par: a.par };
 }
 
 function nombre(t) {
@@ -61,7 +84,7 @@ function nombre(t) {
 }
 
 /** Aliments du repas tels qu'ils seront enregistrés : copie de la fiche + poids. */
-const alimentsSaisis = () => f.aliments.map((a) => alimentDuRepas(a.fiche, nombre(a.quantite)));
+const alimentsSaisis = () => f.aliments.map((a) => alimentDuRepas(a.fiche, calculLigne(a)));
 
 const instantChoisi = (now) => instantDe(f.heure, f.jour, now, ZONE);
 const fmtHeure = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -82,16 +105,23 @@ function erreurRepas(v) {
     return v < 0 || v > 1000 ? "Glucides du repas en grammes." : null;
   }
   if (!f.aliments.length) return "Ajoutez au moins un aliment, ou choisissez « Total en grammes ».";
-  for (const a of alimentsSaisis()) if (a.quantite_g == null || a.quantite_g <= 0 || a.quantite_g > 3000) return `${a.nom} : poids en grammes.`;
+  for (const a of alimentsSaisis()) if (a.quantite_g == null || a.quantite_g <= 0 || a.quantite_g > 3000) return `${a.nom} : indiquez les portions, le poids ou les glucides.`;
   if (f.valeur.trim() && (v == null || v < 0 || v > 1000)) return "Total tapé : glucides en grammes.";
   return null;
+}
+
+function erreurProduit() {
+  const a = alimentsSaisis()[0];
+  if (a.glucides_g == null || a.quantite_g == null) return `${a.nom} : indiquez les portions, le poids ou les glucides.`;
+  return a.glucides_g > 200 || a.quantite_g > 3000 ? `${a.nom} : quantité trop grande, vérifiez.` : null;
 }
 
 function erreur(now) {
   const v = nombre(f.valeur);
   const e = {
     null: "Choisissez un type.",
-    resucrage: (v == null || v <= 0) && !f.detail.trim() ? "Indiquez les grammes pris ou le produit."
+    resucrage: f.aliments.length ? erreurProduit()
+      : (v == null || v <= 0) && !f.detail.trim() ? "Indiquez les grammes pris ou le produit."
       : f.valeur.trim() && (v == null || v <= 0 || v > 200) ? "Glucides pris en grammes." : null,
     doigt: !/^\d+$/.test(f.valeur.trim()) ? "En mg/dL, nombre entier sans virgule (ex. 105)."
       : v < 20 || v > 600 ? "Valeur entre 20 et 600 mg/dL." : null,
@@ -142,16 +172,6 @@ function champ(cle, placeholder, { numerique = false, decimal = true, lignes = 1
 // ------------------------------------------------------------------ écran Noter
 function changer(maj) { Object.assign(f, maj); render(); }
 
-function recents(type, n) {
-  const vus = new Set(); const out = [];
-  for (const s of journal.courantes()) {
-    if (s.type !== type || (s.valeur == null && !s.detail)) continue;
-    const k = `${s.valeur}|${s.detail}`;
-    if (!vus.has(k)) { vus.add(k); out.push(s); }
-    if (out.length >= n) break;
-  }
-  return out;
-}
 function detailsRecents(type, defauts) {
   const l = journal.courantes().filter((s) => s.type === type && s.detail).map((s) => s.detail);
   return [...new Set([...l, ...defauts])].slice(0, 5);
@@ -207,16 +227,21 @@ function vueNoter() {
 
 // Resucrage (D81, D82) : pas de quantités génériques. « Déjà noté » dans une rangée de hauteur fixe, toujours au même
 // endroit (même vide), puis les grammes réellement pris. Le motif est facultatif et ne bloque jamais.
+// D85 : rangée fixe des produits de resucrage (fiches marquées), puis portions ⇄ poids ⇄ glucides du produit.
+// Sans produit choisi : glucides et produit tapés à la main, comme avant.
 function vueResucrage() {
-  const r = edition ? [] : recents("resucrage", 4);
+  const produits = trier(fiches.toutes()).filter((x) => x.resucrage);
+  const choisi = f.aliments[0]?.fiche.aliment_id;
+  const choisir = (x) => changer(choisi === x.aliment_id ? { aliments: [], detail: "" } : { aliments: [ligneNeuve(x)], detail: x.nom, valeur: "" });
   return [
-    edition ? null : section("Déjà noté, du plus récent au plus ancien",
-      el("div", { class: "rangee-fixe" }, r.length ? r.map((s) => puce([s.valeur != null ? `${txt(s.valeur)} g` : null, s.detail || null].filter(Boolean).join(" · "),
-        nombre(f.valeur) === s.valeur && f.detail === (s.detail || ""), () => changer({ valeur: txt(s.valeur), detail: s.detail || "" })))
-        : el("span", { class: "discret" }, "Rien encore noté sur ce téléphone."))),
-    section("Glucides réellement pris (g)", champ("valeur", "g de glucides", { numerique: true, gros: true })),
-    section("Produit", puces(detailsRecents("resucrage", ["Pâte sport", "Jus de fruits", "Sucre"]).map((d) => puce(d, f.detail === d, () => changer({ detail: d })))),
-      champ("detail", "Produit (facultatif)")),
+    section("Produit donné",
+      el("div", { class: "rangee-fixe produits" }, produits.length
+        ? produits.map((x) => puce(x.nom, choisi === x.aliment_id, () => choisir(x), { class: "puce produit" }))
+        : el("span", { class: "discret" }, "Aucun produit de resucrage : créez-en un, ou tapez les grammes ci-dessous.")),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => ouvrirFiche(null, { onglet: "noter", resucrage: true }) }, "+ Nouveau produit")),
+    ...(f.aliments.length ? [section("Quantité donnée", ligneAliment(f.aliments[0], 0))] : [
+      section("GDG réellement pris (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })),
+      section("Produit (facultatif)", champ("detail", "Produit"))]),
     section("Pourquoi ? (facultatif)", puces(MOTIFS.map((m) => puce(LIB_MOTIFS[m], f.motif === m, () => changer({ motif: f.motif === m ? "" : m }))))),
   ];
 }
@@ -269,7 +294,7 @@ function ficheDepuisCommune(c) {
 }
 
 function ajouterAliment(fiche) {
-  f.aliments.push({ fiche, quantite: "" });
+  f.aliments.push(ligneNeuve(fiche));
   f.recherche = ""; f.choixOuverts = false;
   render();
   const champs = document.querySelectorAll(".aliment .poids");
@@ -282,7 +307,7 @@ function vueRepas() {
     puce("Total en grammes", f.modeRepas === "total", () => changer({ modeRepas: "total" })),
     puce("Détail des aliments", f.modeRepas === "detail", () => changer({ modeRepas: "detail", choixOuverts: !f.aliments.length }))))];
   if (f.modeRepas === "total") {
-    blocs.push(section("Glucides du repas", champ("valeur", "g de glucides", { numerique: true, gros: true })));
+    blocs.push(section("GDG du repas (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })));
     // rien ne se perd en silence : le détail déjà commencé est signalé
     const n = f.aliments.length;
     if (n) blocs.push(el("p", { class: "signal" }, (n === 1 ? "1 aliment détaillé ne sera pas enregistré" : `${n} aliments détaillés ne seront pas enregistrés`)
@@ -295,18 +320,55 @@ function vueRepas() {
   return blocs;
 }
 
-function ligneAliment(a, i) {
+function ligneAliment(a0, i) {
+  const a = (f.aliments[i] = normaliser(a0));
   const fiche = a.fiche;
+  const portion = a.portion != null ? a.portions[a.portion] : null;
+  const saisir = (par) => (e) => { filtreDecimal(e); a.par = par; a[CHAMP_PAR[par]] = e.target.value; majPied(); };
+  const boite = (par, libelle, unite) => el("label", { class: "lie", id: `alim-${i}-${par}-boite` },
+    el("span", { class: "lie-titre" }, libelle),
+    el("span", { class: "lie-ligne" }, el("input", { type: "text", class: "champ lie-champ" + (par === "poids" ? " poids" : ""), inputmode: "decimal",
+      autocomplete: "off", id: `alim-${i}-${par}`, "aria-label": `${libelle} de ${fiche.nom}`, value: a[CHAMP_PAR[par]], oninput: saisir(par) }), unite),
+    el("span", { class: "lie-etat", id: `alim-${i}-${par}-etat` }));
+  const choisirPortion = (k) => {
+    if (a.portion === k) { // portion retirée : le poids calculé devient la saisie
+      const c = calculLigne(a); a.portion = null;
+      if (a.par === "portions") { a.par = "poids"; a.poids = c.quantite_g != null ? txt(c.quantite_g) : ""; }
+    } else a.portion = k;
+    render();
+  };
+  const nbPuce = (lib, v) => puce(lib, a.par === "portions" && nombre(a.nb) === v, () => { a.par = "portions"; a.nb = txt(v); render(); });
   return el("div", { class: "aliment" },
     el("div", { class: "aliment-haut" },
       el("button", { type: "button", class: "nom-aliment", "aria-label": `Fiche de ${fiche.nom}`,
         onclick: () => ouvrirFiche(fiches.parId(fiche.aliment_id) || fiche, { onglet: "noter", index: i }) }, fiche.nom, el("span", { "aria-hidden": "true" }, " ›")),
-      el("label", { class: "poids-label" }, el("input", { type: "text", class: "champ poids", inputmode: "decimal", autocomplete: "off",
-        placeholder: "poids", "aria-label": `Poids de ${fiche.nom} en grammes`, value: a.quantite,
-        oninput: (e) => { filtreDecimal(e); a.quantite = e.target.value; majPied(); } }), " g"),
-      el("button", { type: "button", class: "suppr", "aria-label": `Retirer ${fiche.nom}`, onclick: () => { f.aliments.splice(i, 1); f.choixOuverts = !f.aliments.length || f.choixOuverts; render(); } }, "✕")),
-    el("div", { class: "provenance" }, `${txt(fiche.glucides_100g)} g de glucides /100 g · ${provenance(fiche)}`),
-    el("div", { class: "discret", id: `alim-g-${i}` }));
+      el("button", { type: "button", class: "suppr", "aria-label": `Retirer ${fiche.nom}`, onclick: () => {
+        f.aliments.splice(i, 1); f.choixOuverts = !f.aliments.length || f.choixOuverts;
+        if (f.groupe === "resucrage") f.detail = "";
+        render(); } }, "✕")),
+    a.portions.length ? puces(a.portions.map((p, k) => puce(`${p.nom} · ${txt(p.g)} g`, a.portion === k, () => choisirPortion(k)))) : null,
+    portion ? el("div", { class: "lie-portions" }, puces(nbPuce("½", 0.5), nbPuce("1", 1), nbPuce("2", 2)),
+      boite("portions", `Nombre (${portion.nom})`, "")) : null,
+    el("div", { class: "lie-paire" }, boite("poids", "Poids", "g"), el("span", { class: "lie-fleche", "aria-hidden": "true" }, "⇄"), boite("glucides", "GDG", "g")),
+    el("p", { class: "equivalence", id: `alim-${i}-eq` }),
+    el("div", { class: "provenance" }, `${txt(fiche.glucides_100g)} g de glucides /100 g · ${provenance(fiche)}`));
+}
+
+const affiche = { poids: (c) => c.quantite_g, glucides: (c) => c.glucides_g, portions: (c) => c.nb_portions };
+const fmtNb = (x) => String(Number(x.toFixed(2))).replace(".", ",");
+/** Met à jour les champs calculés d'une ligne sans toucher au champ que le parent est en train de taper. */
+function majLiee(a, i) {
+  const c = calculLigne(a);
+  for (const par of ["poids", "glucides", "portions"]) {
+    const n = $(`alim-${i}-${par}`); if (!n) continue;
+    const source = a.par === par;
+    $(`alim-${i}-${par}-boite`).classList.toggle("calcule", !source);
+    $(`alim-${i}-${par}-etat`).textContent = source ? (nombre(a[CHAMP_PAR[par]]) != null ? "tapé" : "") : affiche[par](c) != null ? "calculé" : "";
+    if (!source) { const v = affiche[par](c); n.value = v == null ? "" : par === "portions" ? fmtNb(v) : grammes(v); }
+  }
+  const eq = $(`alim-${i}-eq`);
+  if (eq) eq.textContent = c.quantite_g != null
+    ? `${c.portion ? `${fmtNb(c.nb_portions)} ${c.portion.nom} = ` : ""}${grammes(c.quantite_g)} g de ${a.fiche.nom} = ${grammes(c.glucides_g)} g de glucides (GDG)` : "";
 }
 
 // Choix d'un aliment : 4 favoris au plus, puis la recherche. Replié dès qu'un aliment est ajouté.
@@ -339,12 +401,8 @@ function resultats() {
 function majResultats() { const r = $("resultats"); if (r) r.replaceChildren(...resultats()); }
 
 function majAliments() {
-  if (f.groupe !== "repas") return;
-  alimentsSaisis().forEach((a, i) => {
-    const n = $(`alim-g-${i}`); if (!n) return;
-    const g = glucidesAliment(a);
-    n.textContent = g != null ? `= ${grammes(g)} g de glucides` : "";
-  });
+  if (f.groupe !== "repas" && f.groupe !== "resucrage") return;
+  f.aliments.forEach((a, i) => { if (a.par) majLiee(a, i); });
 }
 
 // ------------------------------------------------------------------ fiche aliment (D81) : la seule place où l'on change ses valeurs
@@ -352,8 +410,10 @@ function ouvrirFiche(fiche, retour, nom = "") {
   const aujourdHui = local(Date.now(), ZONE).date;
   ficheOuverte = { fiche, retour, erreur: "",
     b: fiche ? { nom: fiche.nom, glucides: txt(fiche.glucides_100g), sucres: txt(fiche.sucres_100g), etat: fiche.etat_preparation,
-      source: fiche.source_nutritionnelle, date: fiche.source_date || "", favori: !!fiche.favori }
-      : { nom, glucides: "", sucres: "", etat: "inconnu", source: "etiquette", date: aujourdHui, favori: false } };
+      source: fiche.source_nutritionnelle, date: fiche.source_date || "", favori: !!fiche.favori,
+      portions: (fiche.portions || []).map((p) => ({ nom: p.nom, g: txt(p.g) })), resucrage: !!fiche.resucrage }
+      : { nom, glucides: "", sucres: "", etat: "inconnu", source: "etiquette", date: aujourdHui, favori: false,
+        portions: [], resucrage: !!retour.resucrage } };
   render(); $("ecran").scrollTop = 0;
 }
 function fermerFiche() {
@@ -363,7 +423,9 @@ function fermerFiche() {
 }
 function brouillonVersChamps(b) {
   return { nom: b.nom.trim(), glucides_100g: nombre(b.glucides), sucres_100g: nombre(b.sucres), etat_preparation: b.etat,
-    source_nutritionnelle: b.source, source_date: b.source === "declaration" ? null : b.date || null, favori: b.favori };
+    source_nutritionnelle: b.source, source_date: b.source === "declaration" ? null : b.date || null, favori: b.favori,
+    portions: (b.portions || []).filter((p) => p.nom.trim() || p.g.trim()).map((p) => ({ nom: p.nom.trim(), g: nombre(p.g) })),
+    resucrage: !!b.resucrage };
 }
 function enregistrerFiche() {
   const { fiche, b, retour } = ficheOuverte;
@@ -373,8 +435,15 @@ function enregistrerFiche() {
   const now = Date.now();
   const actuelle = fiche ? fiches.parId(fiche.aliment_id) : null;
   const nouvelle = fiches.enregistrer(actuelle ? corrigerFiche(actuelle, champs, now) : nouvelleFiche(champs, crypto.randomUUID(), now));
-  if (retour.index != null && f.aliments[retour.index]) f.aliments[retour.index].fiche = nouvelle; // le repas prend la fiche corrigée
-  if (retour.ajouter) { f.aliments.push({ fiche: nouvelle, quantite: "" }); f.recherche = ""; f.choixOuverts = false; }
+  if (retour.index != null && f.aliments[retour.index]) { // le repas prend la fiche corrigée et ses portions
+    const a = f.aliments[retour.index];
+    const p = a.portion != null ? a.portions[a.portion] : null;
+    a.fiche = nouvelle; a.portions = nouvelle.portions || [];
+    a.portion = p ? a.portions.findIndex((x) => x.nom === p.nom && x.g === p.g) : null;
+    if (a.portion != null && a.portion < 0) { a.portion = null; if (a.par === "portions") { a.par = "poids"; a.nb = ""; } }
+  }
+  if (retour.ajouter) { f.aliments.push(ligneNeuve(nouvelle)); f.recherche = ""; f.choixOuverts = false; }
+  if (retour.resucrage && f.groupe === "resucrage") { f.aliments = [ligneNeuve(nouvelle)]; f.detail = nouvelle.nom; f.valeur = ""; }
   fermerFiche();
 }
 
@@ -393,13 +462,26 @@ function vueFiche() {
     section("Nom", entree("nom", "Nom de l'aliment", false)),
     section("Glucides pour 100 g", entree("glucides", "g pour 100 g", true)),
     section("Dont sucres pour 100 g (facultatif)", entree("sucres", "g pour 100 g", true)),
-    el("p", { class: "discret" }, "Sur l'étiquette : ligne « Glucides » et ligne « dont sucres », pour 100 g."),
+    el("p", { class: "discret" }, "Sur l'étiquette, colonne « pour 100 g » : la ligne « Glucides » (pas « dont sucres », pas « fibres »). "
+      + "C'est elle qui donne les GDG, les grammes de glucides affichés partout dans l'app. Sa ligne « dont sucres » va dans le champ suivant."),
     section("État", puces(Object.entries(ETATS).map(([k, lib]) => puce(lib, b.etat === k, () => changerB({ etat: k }))))),
     section("D'où viennent ces valeurs ?", puces(Object.entries(SOURCES)
       .filter(([k]) => k !== "base_commune" || b.source === "base_commune")
       .map(([k, lib]) => puce(lib, b.source === k, () => changerB({ source: k, date: k === "declaration" ? "" : b.date || local(Date.now(), ZONE).date }))))),
     b.source !== "declaration" ? section("Date de la source", el("input", { type: "date", class: "champ", "aria-label": "Date de la source",
       max: local(Date.now(), ZONE).date, value: b.date, oninput: (e) => { b.date = e.target.value; garderBrouillon(); } })) : null,
+    section("Portions de l'emballage (facultatif)",
+      el("p", { class: "aide" }, "Le poids d'un pot, d'une pâte, d'une bouteille… lu sur l'emballage : plus besoin de peser."),
+      ...(b.portions || []).map((p, k) => el("div", { class: "portion-ligne" },
+        el("input", { type: "text", class: "champ", placeholder: "pot, pâte…", "aria-label": `Nom de la portion ${k + 1}`, autocomplete: "off",
+          value: p.nom, oninput: (e) => { p.nom = e.target.value; garderBrouillon(); } }),
+        el("input", { type: "text", class: "champ portion-g", placeholder: "g", inputmode: "decimal", "aria-label": `Poids de la portion ${k + 1} en grammes`,
+          autocomplete: "off", value: p.g, oninput: (e) => { filtreDecimal(e); p.g = e.target.value; garderBrouillon(); } }),
+        el("span", {}, "g"),
+        el("button", { type: "button", class: "suppr", "aria-label": `Retirer la portion ${k + 1}`, onclick: () => { b.portions.splice(k, 1); render(); } }, "✕"))),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => { b.portions = [...(b.portions || []), { nom: "", g: "" }]; render(); } }, "+ Ajouter une portion")),
+    section("Resucrage", puces(puce("Produit de resucrage", !!b.resucrage, () => changerB({ resucrage: !b.resucrage }))),
+      el("p", { class: "discret" }, "Proposé en tête de l'écran Resucrage.")),
     section("Favori", puces(puce("★ Favori", b.favori, () => changerB({ favori: !b.favori })))),
     ficheOuverte.erreur ? el("p", { class: "signal", role: "alert" }, ficheOuverte.erreur) : null,
     el("div", { class: "actions-fiche" },
@@ -434,8 +516,8 @@ function majPied() {
   let total = null;
   if (f.groupe === "repas" && f.modeRepas === "detail" && f.aliments.length) {
     const v = totalGlucides(alimentsSaisis());
-    total = v != null ? `Total du repas : ${grammes(v)} g de glucides` : "Total : indiquez le poids de chaque aliment";
-  } else if (f.groupe === "repas" && f.modeRepas === "total" && nombre(f.valeur) != null) total = `Total du repas : ${grammes(nombre(f.valeur))} g de glucides`;
+    total = v != null ? `Total du repas : ${grammes(v)} g de glucides (GDG)` : "Total : indiquez le poids de chaque aliment";
+  } else if (f.groupe === "repas" && f.modeRepas === "total" && nombre(f.valeur) != null) total = `Total du repas : ${grammes(nombre(f.valeur))} g de glucides (GDG)`;
   t.textContent = total || ""; t.hidden = !total;
 }
 
@@ -456,11 +538,12 @@ function enregistrer() {
     repas: "repas", activite: "activite", note: "note" }[f.groupe];
   const duree = parseInt(f.duree, 10);
   const detaille = type === "repas" && f.modeRepas === "detail";
+  const produit = type === "resucrage" && f.aliments.length > 0;
   const s = {
     id: edition?.id ?? crypto.randomUUID(), type, instant: debut,
     fin: type === "activite" && duree > 0 ? debut + duree * MIN : null,
-    valeur: type === "activite" || type === "note" ? null : detaille ? totalGlucides(alimentsSaisis()) : nombre(f.valeur),
-    aliments: detaille ? alimentsSaisis() : null,
+    valeur: type === "activite" || type === "note" ? null : detaille || produit ? totalGlucides(alimentsSaisis()) : nombre(f.valeur),
+    aliments: detaille || produit ? alimentsSaisis() : null,
     totalTape: detaille ? nombre(f.valeur) : null,
     motif: type === "resucrage" && f.motif ? f.motif : null,
     detail: f.detail.trim(),
@@ -504,7 +587,8 @@ function vueMesAliments() {
       el("div", { class: "corps", role: "button", tabindex: "0", onclick: () => ouvrirFiche(x, { onglet: "journal" }) },
         el("div", {}, x.nom),
         el("div", { class: "sous" }, [`${txt(x.glucides_100g)} g de glucides /100 g`, x.sucres_100g != null ? `dont sucres ${txt(x.sucres_100g)} g` : null,
-          x.etat_preparation !== "inconnu" ? ETATS[x.etat_preparation].toLowerCase() : null, provenance(x)].filter(Boolean).join(" · "))))),
+          x.etat_preparation !== "inconnu" ? ETATS[x.etat_preparation].toLowerCase() : null,
+          ...(x.portions || []).map((p) => `${p.nom} ${txt(p.g)} g`), x.resucrage ? "resucrage" : null, provenance(x)].filter(Boolean).join(" · "))))),
     masquees.length ? section(`Masqués (${masquees.length})`, ...masquees.map((x) => el("div", { class: "ligne" },
       el("div", { class: "corps" }, x.nom),
       el("button", { type: "button", class: "bouton-texte", onclick: () => { fiches.enregistrer(corrigerFiche(x, { masquee: false }, Date.now())); render(); } }, "Réafficher")))) : null,

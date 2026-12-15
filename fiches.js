@@ -1,5 +1,6 @@
 // Fiches aliments (D81, D82, contrat saisie-app-4) : une fiche par aliment, séparée des repas.
 // Fiche = { aliment_id, fiche_version, nom, etat_preparation, glucides_100g, sucres_100g, source_nutritionnelle, source_date,
+//           portions: [{ nom, g }] (conditionnement lu sur l'emballage, D85), resucrage (produit de resucrage, D85),
 //           favori, masquee, modifieLe }.
 // Un repas garde une copie des valeurs de la fiche utilisée ce jour-là : corriger une fiche ne réécrit jamais le passé.
 // Les fiches se corrigent dans « Journal · Mes aliments » ; dans un repas, on ne tape que le poids.
@@ -9,7 +10,8 @@ import { cle, erreurAliment, bibliotheque } from "./aliments.js";
 export const ETATS = { cru: "Cru", cuit: "Cuit", prepare: "Préparé", inconnu: "Inconnu" };
 export const SOURCES = { etiquette: "Étiquette", base_commune: "Base commune", declaration: "Déclaration" };
 // Champs qui font une nouvelle version de la fiche (favori et masquage n'en font pas).
-const VALEURS = ["nom", "etat_preparation", "glucides_100g", "sucres_100g", "source_nutritionnelle", "source_date"];
+const VALEURS = ["nom", "etat_preparation", "glucides_100g", "sucres_100g", "source_nutritionnelle", "source_date", "portions"];
+const egal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
@@ -20,6 +22,10 @@ export function erreurFiche(f) {
   if (!(f.etat_preparation in ETATS)) return "Choisissez cru, cuit, préparé ou inconnu.";
   if (!(f.source_nutritionnelle in SOURCES)) return "Indiquez d'où viennent les valeurs.";
   if (f.source_date != null && !/^\d{4}-\d{2}-\d{2}$/.test(f.source_date)) return "Date de la source : jour, mois, année.";
+  for (const p of f.portions || []) {
+    if (!String(p.nom || "").trim()) return "Nommez chaque portion (ex. pot, pâte, bouteille).";
+    if (!(p.g > 0 && p.g <= 3000)) return `Portion « ${p.nom} » : poids en grammes.`;
+  }
   return null;
 }
 
@@ -36,20 +42,26 @@ export function nouvelleFiche(champs, aliment_id, now) {
   return { aliment_id, fiche_version: 1, nom: champs.nom.trim(), etat_preparation: champs.etat_preparation || "inconnu",
     glucides_100g: champs.glucides_100g, sucres_100g: champs.sucres_100g ?? null,
     source_nutritionnelle: champs.source_nutritionnelle || "declaration", source_date: champs.source_date ?? null,
-    favori: !!champs.favori, masquee: false, modifieLe: now };
+    portions: champs.portions || [], resucrage: !!champs.resucrage, favori: !!champs.favori, masquee: false, modifieLe: now };
 }
 
 /** Fiche corrigée : version suivante si une valeur change, même version sinon. */
 export function corrigerFiche(fiche, champs, now) {
   const v = { ...fiche, ...champs, nom: (champs.nom ?? fiche.nom).trim() };
-  const change = VALEURS.some((k) => (v[k] ?? null) !== (fiche[k] ?? null));
+  const change = VALEURS.some((k) => !egal(k === "portions" ? v[k] || [] : v[k], k === "portions" ? fiche[k] || [] : fiche[k]));
   return change ? { ...v, fiche_version: fiche.fiche_version + 1, modifieLe: now } : { ...v, fiche_version: fiche.fiche_version };
 }
 
-/** Copie de la fiche gardée dans un repas (clés dans l'ordre du contrat v4). */
-export function alimentDuRepas(fiche, quantite_g) {
+/**
+ * Copie de la fiche gardée dans un repas ou un resucrage, avec ce qui a été donné (clés dans l'ordre du contrat v5).
+ * q = { portion: {nom, g} | null, quantite_g, glucides_g, nb_portions, par: "portions" | "poids" | "glucides" }.
+ */
+export function alimentDuRepas(fiche, q) {
+  const p = q.portion && q.nb_portions != null ? q.portion : null;
   return { aliment_id: fiche.aliment_id, fiche_version: fiche.fiche_version, nom: fiche.nom, etat_preparation: fiche.etat_preparation,
-    quantite_g, glucides_100g: fiche.glucides_100g, sucres_100g: fiche.sucres_100g ?? null,
+    portion_nom: p ? p.nom : null, portion_g: p ? p.g : null, nb_portions: p ? q.nb_portions : null,
+    quantite_g: q.quantite_g, glucides_g: q.glucides_g, glucides_100g: fiche.glucides_100g, sucres_100g: fiche.sucres_100g ?? null,
+    quantite_saisie_par: q.par === "portions" && !p ? "poids" : q.par || "poids",
     source_nutritionnelle: fiche.source_nutritionnelle, source_date: fiche.source_date ?? null };
 }
 

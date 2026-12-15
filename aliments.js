@@ -15,6 +15,23 @@ const net = (x) => Number(x.toPrecision(12));
 export const grammes = (x) => String(Math.round(x));
 const possede = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
+/**
+ * Saisie liée (D85) : portions ⇄ poids ⇄ glucides. `par` = le champ tapé par le parent ; les deux autres sont calculés.
+ * Une équivalence, jamais une consigne : rien n'est proposé ni prérempli. Précision complète, arrondi à l'affichage seulement.
+ * portion = { nom, g } ou null. Rend { quantite_g, glucides_g, nb_portions } (null si incalculable).
+ */
+export function lier(glucides_100g, par, valeur, portion = null) {
+  const vide = { quantite_g: null, glucides_g: null, nb_portions: null };
+  if (valeur == null || !(valeur > 0) || glucides_100g == null) return vide;
+  let q;
+  if (par === "poids") q = valeur;
+  else if (par === "portions") { if (!portion?.g) return vide; q = valeur * portion.g; }
+  else if (par === "glucides") { if (!(glucides_100g > 0)) return vide; q = (valeur * 100) / glucides_100g; }
+  else return vide;
+  q = net(q);
+  return { quantite_g: q, glucides_g: net((q * glucides_100g) / 100), nb_portions: portion?.g ? net(q / portion.g) : null };
+}
+
 /** Glucides d'un aliment (g), ou null s'il manque la quantité ou les glucides pour 100 g (manquant ≠ 0). */
 export function glucidesAliment(a) {
   if (a.quantite_g == null || a.glucides_100g == null) return null;

@@ -174,3 +174,21 @@ dialog .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .pied-total { margin: 0 0 6px; font-size: 18px; line-height: 24px; font-weight: 700; }
 .ligne .etoile { flex: none; }
 [data-theme="dark"] .segment, [data-theme="dark"] .resultat, [data-theme="dark"] .nom-aliment { min-height: var(--cible-nuit); }
+
+/* Saisie liée (D85) : portions ⇄ poids ⇄ glucides. Le champ tapé fait foi ; les autres sont « calculé ». */
+.lie-paire { display: flex; align-items: flex-end; gap: 8px; margin-top: 10px; }
+.lie-fleche { padding-bottom: 30px; color: var(--ardoise); font-size: 20px; }
+.lie { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lie-titre { font-size: 14px; font-weight: 700; color: var(--ardoise); }
+.lie-ligne { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.lie-champ { width: 100%; min-width: 0; font-size: 20px; font-weight: 700; text-align: right; }
+.lie-etat { font-size: 13px; min-height: 18px; color: var(--ardoise); }
+.lie.calcule .lie-champ { border-style: dashed; color: var(--ardoise); background: var(--brume); }
+.lie-portions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 10px; }
+.lie-portions .lie { flex: 0 1 160px; }
+.equivalence { margin: 8px 0 0; font-weight: 700; font-size: 15px; min-height: 20px; }
+.equivalence:empty { display: none; }
+.portion-ligne { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.portion-ligne .champ:first-child { flex: 1; }
+.portion-g { width: 90px; text-align: right; }
+.rangee-fixe.produits .puce.produit { min-height: 56px; font-size: 17px; }
