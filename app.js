@@ -10,6 +10,7 @@ import { lireHeure, instantDe, maintenant } from "./heure.js";
 import { brouillon, aGarder } from "./brouillon.js";
 import { voixDisponible, ecouter, lireNombre } from "./voix.js";
 import { menus, menuDepuisLignes, lignesDuMenu } from "./menus.js";
+import { genererPaquet, nomPaquet, lirePaquet, comparer } from "./paquet.js";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
@@ -666,7 +667,16 @@ function vueMesAliments() {
   const etoile = (x) => el("button", { type: "button", class: "etoile", "aria-pressed": String(!!x.favori),
     "aria-label": x.favori ? `Retirer ${x.nom} des favoris` : `Mettre ${x.nom} en favori`,
     onclick: () => { fiches.enregistrer(corrigerFiche(x, { favori: !x.favori }, Date.now())); render(); } }, x.favori ? "★" : "☆");
+  const r = reglages.lire();
   return [
+    el("div", { class: "carte" },
+      el("div", { class: "titre-carte" }, "Sauvegarde des aliments"),
+      el("p", {}, `${fiches.toutes().filter((x) => !x.masquee).length} aliment(s), ${menus.tous().length} menu(s) habituel(s) sur ce téléphone.`),
+      el("p", { class: r.sauvegardeAliments ? "discret" : "ancien" }, r.sauvegardeAliments ? `Dernière sauvegarde : ${fmtQuand.format(r.sauvegardeAliments)}` : "Jamais sauvegardé"),
+      el("button", { type: "button", class: "bouton-principal", onclick: sauvegarderAliments }, "Sauvegarder et partager"),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => $("fichier-paquet").click() }, "Importer une sauvegarde"),
+      el("p", { class: "discret" }, "Le fichier contient les fiches (valeurs, portions, favoris) et les menus, sans aucun repas. "
+        + "Gardez-le (Drive, mail…) ; il sert aussi à copier les aliments sur l'autre téléphone.")),
     el("p", { class: "aide" }, "Les fiches de vos aliments. Les 10 premiers favoris ★ sont proposés en tête d'un repas. "
       + "Corriger une fiche ne change pas les repas déjà notés."),
     el("button", { type: "button", class: "bouton-texte", onclick: () => ouvrirFiche(null, { onglet: "journal" }) }, "+ Nouvel aliment"),
@@ -755,6 +765,49 @@ function supprimer(s) {
   render();
   snackbar(`Supprimé · ${resume(s)}`, () => { journal.restaurer(s); render(); });
 }
+
+// ------------------------------------------------------------------ sauvegarde des aliments (D91)
+async function partagerFichier(fichier, marquer) {
+  if (navigator.canShare?.({ files: [fichier] })) {
+    try { await navigator.share({ files: [fichier], title: fichier.name }); marquer(); return; } catch (e) {
+      if (e.name === "AbortError") return;
+    }
+  }
+  const a = el("a", { href: URL.createObjectURL(fichier), download: fichier.name });
+  document.body.append(a); a.click(); a.remove();
+  snackbar("Fichier lancé. Est-il bien enregistré ?", marquer, "Oui, enregistré", 30000);
+}
+function sauvegarderAliments() {
+  const r = reglages.lire(); const now = Date.now();
+  const json = JSON.stringify(genererPaquet(fiches.toutes(), menus.tous(), r.appareil, now), null, 1);
+  partagerFichier(new File([json], nomPaquet(r.appareil, now), { type: "application/json" }),
+    () => { reglages.modifier({ sauvegardeAliments: now }); render(); });
+}
+async function importerAliments(fichier) {
+  let p;
+  try { p = lirePaquet(await fichier.text()); } catch (e) { alert(e.message); return; }
+  const now = Date.now();
+  const c = comparer(fiches.toutes(), menus.tous(), p, now);
+  let prendre = false;
+  if (c.differentes.length || c.menusDifferents.length) {
+    prendre = confirm([`Sauvegarde de ${p.appareil || "?"} : des valeurs diffèrent de celles de ce téléphone.`,
+      ...c.differentes.map(({ locale, fichier: f }) => `• ${locale.nom} : ici ${txt(locale.glucides_100g)} g /100 g, fichier ${txt(f.glucides_100g)} g /100 g`
+        + (JSON.stringify(locale.portions || []) !== JSON.stringify(f.portions) ? " (portions différentes)" : "")),
+      ...c.menusDifferents.map(({ locale }) => `• menu ${locale.nom}`),
+      "", "OK : prendre celles du fichier (l'ancienne version reste dans l'historique).", "Annuler : garder celles de ce téléphone."].join("\n"));
+  }
+  for (const f of c.nouvelles) fiches.enregistrer(f);
+  for (const m of c.menusNouveaux) menus.enregistrer({ ...m, id: m.id || crypto.randomUUID() });
+  if (prendre) {
+    for (const { locale, fichier: f } of c.differentes) fiches.enregistrer(corrigerFiche(locale, f, now));
+    for (const { fichier: m } of c.menusDifferents) menus.enregistrer(m);
+  }
+  render();
+  snackbar([`${c.nouvelles.length} aliment(s) ajouté(s)`, `${c.identiques} déjà identique(s)`,
+    c.differentes.length ? `${c.differentes.length} ${prendre ? "remplacé(s)" : "gardé(s) tels quels"}` : null,
+    c.menusNouveaux.length ? `${c.menusNouveaux.length} menu(s) ajouté(s)` : null].filter(Boolean).join(" · "), () => {}, "OK", 8000);
+}
+$("fichier-paquet").addEventListener("change", (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importerAliments(f); });
 
 async function exporter() {
   const r = reglages.lire();
