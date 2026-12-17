@@ -205,3 +205,27 @@ dialog .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .voix-valeur { font-size: 30px; line-height: 36px; font-weight: 700; margin: 8px 0; min-height: 36px; }
 .voix-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .voix-actions .bouton-texte { min-height: 48px; }
+
+/* D90 : ⓘ remplace les deux bandeaux ; Nourriture → Resucrage / Repas */
+.entete-droite { display: flex; align-items: center; gap: 10px; }
+.bouton-infos { width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--trait-controle); background: var(--fond);
+  color: var(--encre); font-size: 22px; line-height: 1; cursor: pointer; }
+.bouton-infos.signale { border-color: var(--action); color: var(--rose-fort); }
+.dialogue-infos { border: 2px solid var(--encre); border-radius: var(--r-m); background: var(--fond); color: var(--encre); width: min(92vw, 380px); }
+.dialogue-infos::backdrop { background: rgba(11, 26, 32, .6); }
+.dialogue-infos .bandeau, .dialogue-infos .conseil { margin: 10px 0 0; }
+.dialogue-infos .actions { margin-top: 14px; }
+.sous-groupes { margin: 10px 0 0 16px; padding-left: 12px; border-left: 3px solid var(--action); }
+.puce.sous-groupe { min-height: 56px; font-size: 17px; padding: 0 22px; }
+
+/* D90 : ⓘ remplace les deux bandeaux ; Nourriture → Resucrage / Repas */
+.entete-droite { display: flex; align-items: center; gap: 10px; }
+.bouton-infos { width: 44px; height: 44px; border-radius: 999px; border: 2px solid var(--trait-controle); background: var(--fond);
+  color: var(--encre); font-size: 22px; line-height: 1; cursor: pointer; }
+.bouton-infos.signale { border-color: var(--action); color: var(--rose-fort); }
+.dialogue-infos { border: 2px solid var(--encre); border-radius: var(--r-m); background: var(--fond); color: var(--encre); width: min(92vw, 380px); }
+.dialogue-infos::backdrop { background: rgba(11, 26, 32, .6); }
+.dialogue-infos .bandeau, .dialogue-infos .conseil { margin: 10px 0 0; }
+.dialogue-infos .actions { margin-top: 14px; }
+.sous-groupes { margin: 10px 0 0 16px; padding-left: 12px; border-left: 3px solid var(--action); }
+.puce.sous-groupe { min-height: 56px; font-size: 17px; padding: 0 22px; }

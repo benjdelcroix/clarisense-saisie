@@ -9,17 +9,20 @@ import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrige
 import { lireHeure, instantDe, maintenant } from "./heure.js";
 import { brouillon, aGarder } from "./brouillon.js";
 import { voixDisponible, ecouter, lireNombre } from "./voix.js";
+import { menus, menuDepuisLignes, lignesDuMenu } from "./menus.js";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
 const MIN = 60000;
 
-const GROUPES = [["resucrage", "Resucrage"], ["doigt", "Au doigt"], ["insuline", "Insuline"], ["repas", "Repas"],
+// D90 : « Nourriture » regroupe Resucrage et Repas (deuxième rangée).
+const NOURRITURE = [["resucrage", "Resucrage"], ["repas", "Repas"]];
+const GROUPES = [["nourriture", "Nourriture"], ["doigt", "Au doigt"], ["insuline", "Insuline"],
   ["activite", "Activité"], ["note", "Note"]];
 const DUREES = [15, 30, 45, 60, 90];
 const LIB_MOTIFS = { hypo_ressentie: "Hypo ressentie", alarme: "Alarme", valeur_basse: "Valeur basse", au_doigt: "Au doigt",
   prevention: "Prévention", autre: "Autre" };
-const FAVORIS_MAX = 4;
+const FAVORIS_MAX = 10;
 
 let onglet = "noter";
 let sousJournal = "journal"; // « Journal » ou « Mes aliments » (D82)
@@ -34,7 +37,7 @@ let confirmeJusqua = 0; // bouton « ✓ Enregistré » affiché jusqu'à cet in
 function formVide() {
   return { groupe: null, lente: null, valeur: "", detail: "", commentaire: "", heure: maintenant(Date.now(), ZONE), jour: null,
     heureTouchee: false, duree: "", intensite: 0, profil: "", precision: "exacte", motif: "",
-    modeRepas: null, aliments: [], recherche: "", choixOuverts: true };
+    modeRepas: null, aliments: [], recherche: "", choixOuverts: true, menu: null, menuManquants: [] };
 }
 
 const txt = (v) => (v != null ? String(v).replace(".", ",") : "");
@@ -121,6 +124,7 @@ function erreur(now) {
   const v = nombre(f.valeur);
   const e = {
     null: "Choisissez un type.",
+    nourriture: "Choisissez Resucrage ou Repas.",
     resucrage: f.aliments.length ? erreurProduit()
       : (v == null || v <= 0) && !f.detail.trim() ? "Indiquez les grammes pris ou le produit."
       : f.valeur.trim() && (v == null || v <= 0 || v > 200) ? "Glucides pris en grammes." : null,
@@ -178,6 +182,11 @@ function detailsRecents(type, defauts) {
   return [...new Set([...l, ...defauts])].slice(0, 5);
 }
 
+const estNourriture = (g) => g === "nourriture" || g === "resucrage" || g === "repas";
+/** Changer de type repart d'un formulaire vide, en gardant l'heure choisie. */
+const nouveauGroupe = (k) => changer({ ...formVide(), groupe: k, heure: f.heure, jour: f.jour, heureTouchee: f.heureTouchee, precision: f.precision });
+const LIB_GROUPE = { nourriture: "Nourriture", resucrage: "Resucrage", repas: "Repas", doigt: "Au doigt", insuline: "Insuline", activite: "Activité", note: "Note" };
+
 function vueNoter() {
   if (ficheOuverte) return vueFiche();
   const g = f.groupe;
@@ -194,9 +203,11 @@ function vueNoter() {
     repris && f.groupe ? el("div", { class: "en-cours", role: "status" },
       el("span", {}, `Saisie reprise, commencée à ${fmtHeure.format(repris.commenceLe)}. Pas encore enregistrée.`),
       el("button", { type: "button", class: "bouton-texte", onclick: () => abandonner("noter") }, "Effacer")) : null,
-    section("Quoi ?", puces(GROUPES.map(([k, lib]) => puce(lib, g === k, () => {
-      if (g !== k) changer({ ...formVide(), groupe: k, heure: f.heure, jour: f.jour, heureTouchee: f.heureTouchee, precision: f.precision });
+    section("Quoi ?", puces(GROUPES.map(([k, lib]) => puce(lib, k === "nourriture" ? estNourriture(g) : g === k, () => {
+      if (k === "nourriture" ? !estNourriture(g) : g !== k) nouveauGroupe(k);
     })))),
+    estNourriture(g) ? el("div", { class: "sous-groupes" }, puces(NOURRITURE.map(([k, lib]) => puce(lib, g === k, () => { if (g !== k) nouveauGroupe(k); },
+      { class: "puce sous-groupe" })))) : null,
   ];
 
   if (g === "resucrage") blocs.push(...vueResucrage());
@@ -303,9 +314,37 @@ function ajouterAliment(fiche) {
   champs[champs.length - 1]?.focus();
 }
 
+// Menus habituels (D90) : rangée en tête du repas ; choisir un menu remplit le détail, tout reste modifiable.
+function sectionMenus() {
+  const l = menus.tous();
+  return section("Menus habituels",
+    l.length ? puces(l.map((m) => puce(m.nom, f.menu === m.id, () => choisirMenu(m))))
+      : el("p", { class: "discret" }, "Aucun menu : notez un repas aliment par aliment, puis « Enregistrer comme menu habituel »."));
+}
+function choisirMenu(m) {
+  if (f.aliments.length && f.menu !== m.id && !confirm(`Remplacer les aliments déjà notés par le menu « ${m.nom} » ?`)) return;
+  const { lignes, manquants } = lignesDuMenu(m, (id) => fiches.parId(id));
+  f.aliments = lignes.map(({ fiche, portion, par, valeur }) => ({ ...ligneNeuve(fiche), portion, par, [CHAMP_PAR[par]]: valeur != null ? txt(valeur) : "" }));
+  f.menu = m.id; f.modeRepas = "detail"; f.choixOuverts = false;
+  if (!f.detail.trim()) f.detail = m.nom;
+  f.menuManquants = manquants;
+  render();
+}
+function enregistrerMenu() {
+  const actuel = f.menu ? menus.tous().find((m) => m.id === f.menu) : null;
+  const nom = (prompt("Nom du menu habituel (ex. Petit-déj habituel) :", actuel?.nom || f.detail.trim()) || "").trim();
+  if (!nom) return;
+  const existe = menus.parNom(nom);
+  if (existe && existe.id !== actuel?.id && !confirm(`Un menu « ${existe.nom} » existe déjà. Le remplacer ?`)) return;
+  const lignes = f.aliments.map((a) => ({ ...a, valeur: nombre(a[CHAMP_PAR[a.par]]) }));
+  const m = menus.enregistrer(menuDepuisLignes(nom, lignes, existe?.id || actuel?.id || crypto.randomUUID(), Date.now()));
+  f.menu = m.id; render();
+  snackbar(`Menu « ${m.nom} » enregistré`, () => {}, "OK", 4000);
+}
+
 function vueRepas() {
   const v = nombre(f.valeur);
-  const blocs = [section("Comment noter ce repas ?", puces(
+  const blocs = [sectionMenus(), section("Comment noter ce repas ?", puces(
     puce("Total en grammes", f.modeRepas === "total", () => changer({ modeRepas: "total" })),
     puce("Détail des aliments", f.modeRepas === "detail", () => changer({ modeRepas: "detail", choixOuverts: !f.aliments.length }))))];
   if (f.modeRepas === "total") {
@@ -317,7 +356,13 @@ function vueRepas() {
       + " avec ce choix. Revenez au détail pour les garder."));
   } else if (f.modeRepas === "detail") {
     if (v != null) blocs.push(el("p", { class: "aide" }, `Total tapé : ${txt(v)} g. Il est gardé à côté du détail ; le total retenu est la somme des aliments.`));
-    blocs.push(section("Aliments", ...f.aliments.map(ligneAliment), choixAliments()));
+    const menu = f.menu ? menus.tous().find((m) => m.id === f.menu) : null;
+    blocs.push(section("Aliments",
+      menu ? el("p", { class: "signal" }, `Quantités du menu « ${menu.nom} » : vérifiez-les et changez ce qui a été vraiment mangé.`
+        + (f.menuManquants?.length ? ` Sans fiche, non repris : ${f.menuManquants.join(", ")}.` : "")) : null,
+      ...f.aliments.map(ligneAliment), choixAliments(),
+      f.aliments.length ? el("button", { type: "button", class: "bouton-texte", onclick: enregistrerMenu },
+        menu ? `Mettre à jour le menu « ${menu.nom} »` : "Enregistrer comme menu habituel") : null));
   }
   blocs.push(section("Repas", champ("detail", "Ex. goûter, pâtes + compote (facultatif)")));
   return blocs;
@@ -376,7 +421,7 @@ function majLiee(a, i) {
     ? `${c.portion ? `${fmtNb(c.nb_portions)} ${c.portion.nom} = ` : ""}${grammes(c.quantite_g)} g de ${a.fiche.nom} = ${grammes(c.glucides_g)} g de glucides (GDG)` : "";
 }
 
-// Choix d'un aliment : 4 favoris au plus, puis la recherche. Replié dès qu'un aliment est ajouté.
+// Choix d'un aliment : 10 favoris au plus, puis la recherche. Replié dès qu'un aliment est ajouté.
 function choixAliments() {
   if (!f.choixOuverts && f.aliments.length) {
     return el("button", { type: "button", class: "bouton-texte", onclick: () => { f.choixOuverts = true; render(); $("recherche")?.focus(); } }, "+ Ajouter un aliment");
@@ -622,7 +667,7 @@ function vueMesAliments() {
     "aria-label": x.favori ? `Retirer ${x.nom} des favoris` : `Mettre ${x.nom} en favori`,
     onclick: () => { fiches.enregistrer(corrigerFiche(x, { favori: !x.favori }, Date.now())); render(); } }, x.favori ? "★" : "☆");
   return [
-    el("p", { class: "aide" }, "Les fiches de vos aliments. Les 4 premiers favoris ★ sont proposés en tête d'un repas. "
+    el("p", { class: "aide" }, "Les fiches de vos aliments. Les 10 premiers favoris ★ sont proposés en tête d'un repas. "
       + "Corriger une fiche ne change pas les repas déjà notés."),
     el("button", { type: "button", class: "bouton-texte", onclick: () => ouvrirFiche(null, { onglet: "journal" }) }, "+ Nouvel aliment"),
     liste.length ? null : el("p", { class: "discret" }, "Aucune fiche pour l'instant : elles se créent en notant un repas détaillé."),
@@ -632,6 +677,14 @@ function vueMesAliments() {
         el("div", { class: "sous" }, [`${txt(x.glucides_100g)} g de glucides /100 g`, x.sucres_100g != null ? `dont sucres ${txt(x.sucres_100g)} g` : null,
           x.etat_preparation !== "inconnu" ? ETATS[x.etat_preparation].toLowerCase() : null,
           ...(x.portions || []).map((p) => `${p.nom} ${txt(p.g)} g`), x.resucrage ? "resucrage" : null, provenance(x)].filter(Boolean).join(" · "))))),
+    section("Menus habituels", ...(menus.tous().length ? menus.tous().map((m) => el("div", { class: "ligne" },
+      el("div", { class: "corps" }, el("div", {}, m.nom),
+        el("div", { class: "sous" }, m.lignes.map((l) => l.valeur != null
+          ? `${l.nom} ${txt(l.valeur)}${l.par === "portions" ? " " + (l.portion?.nom || "") : " g"}${l.par === "glucides" ? " de GDG" : ""}` : l.nom).join(" · "))),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => {
+        if (confirm(`Supprimer le menu « ${m.nom} » ? Les repas déjà notés ne changent pas.`)) { menus.supprimer(m.id); render(); } } }, "Supprimer")))
+      : [el("p", { class: "discret" }, "Aucun menu pour l'instant.")]),
+      el("p", { class: "discret" }, "Pour modifier un menu : choisissez-le dans un repas, changez les aliments ou les quantités, puis « Mettre à jour le menu ».")),
     masquees.length ? section(`Masqués (${masquees.length})`, ...masquees.map((x) => el("div", { class: "ligne" },
       el("div", { class: "corps" }, x.nom),
       el("button", { type: "button", class: "bouton-texte", onclick: () => { fiches.enregistrer(corrigerFiche(x, { masquee: false }, Date.now())); render(); } }, "Réafficher")))) : null,
@@ -651,7 +704,7 @@ function corrigerSaisie(s) {
 /** Rappel, dans le Journal, d'une saisie commencée et pas encore enregistrée. */
 function bandeauEnCours() {
   if (!f.groupe && !edition) return null;
-  const lib = edition ? `Correction de ${fmtHeure.format(edition.instant)} pas encore enregistrée` : `${GROUPES.find(([k]) => k === f.groupe)?.[1] || "Saisie"} en cours, pas encore enregistré`;
+  const lib = edition ? `Correction de ${fmtHeure.format(edition.instant)} pas encore enregistrée` : `${LIB_GROUPE[f.groupe] || "Saisie"} en cours, pas encore enregistré`;
   return el("div", { class: "en-cours", role: "status" }, el("span", {}, lib),
     el("button", { type: "button", class: "bouton-texte", onclick: () => allerA("noter") }, "Reprendre"));
 }
@@ -743,7 +796,7 @@ $("dialogue-nom").addEventListener("cancel", (e) => { if (!reglages.lire().appar
 $("dialogue-nom").addEventListener("close", () => {
   const nom = $("champ-nom").value.trim();
   if (nom) reglages.modifier({ appareil: nom });
-  if (!reglages.lire().appareil) demanderNom(); else render();
+  if (!reglages.lire().appareil) demanderNom(); else { render(); montrerInfos(); }
 });
 
 // Tout changement d'écran ferme le bandeau « Annuler » : il ne doit jamais agir sur une autre saisie que la sienne.
@@ -800,11 +853,16 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) garde
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { theme(); if (onglet === "noter" && !ficheOuverte) { rafraichirHeure(); majPied(); } } });
 
 // installation : sur iPhone, l'app de l'écran d'accueil a son propre stockage, séparé de Safari
+// D90 : les deux messages (carnet de recherche, installation) passent dans l'icône ⓘ ; montrés d'office une fois.
 const installee = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+$("bouton-infos").addEventListener("click", () => $("dialogue-infos").showModal());
+$("dialogue-infos").addEventListener("close", () => reglages.modifier({ infosVues: true }));
+const montrerInfos = () => { if (!reglages.lire().infosVues || !installee) $("dialogue-infos").showModal(); };
 if (!installee) {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const c = $("conseil-installation");
   c.hidden = false;
+  $("bouton-infos").classList.add("signale");
   c.innerHTML = ios
     ? "<b>Avant de noter :</b> touchez Partager <b>⬆︎</b> en bas de Safari, puis « Sur l'écran d'accueil ». Ouvrez ensuite ClariSense depuis l'écran d'accueil : les saisies faites ici dans Safari n'y seraient pas."
     : "<b>Avant de noter :</b> menu <b>⋮</b> de Chrome, puis « Ajouter à l'écran d'accueil » ou « Installer l'application ». Ouvrez ensuite ClariSense depuis l'écran d'accueil.";
@@ -830,3 +888,4 @@ reprendreBrouillon();
 render();
 chargerCommune();
 if (!reglages.lire().appareil) demanderNom();
+else montrerInfos();
