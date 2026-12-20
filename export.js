@@ -1,22 +1,29 @@
-// Export au format saisie-app-4 (docs/CONTRAT_EXPORT_SAISIE_v4.md), lu par Warehouse.ingest_app_export (Python).
+// Export au format saisie-app-6 (docs/CONTRAT_EXPORT_SAISIE_v4.md), lu par Warehouse.ingest_app_export (Python).
 // Un export = instantané complet du téléphone, TOUTES les versions de chaque saisie, une ligne par version,
 // suppressions comprises : réexporter ne crée jamais de doublon, et rien ne disparaît en silence.
-// Contrat partagé : test/export.test.mjs doit reproduire ../tests/fixtures/app_export_contrat_v4.csv.
+// Contrat partagé : test/export.test.mjs doit reproduire ../tests/fixtures/app_export_contrat_v6.csv.
 // v2 = v1 + modifie_le_utc (trace des corrections) + precision_heure (exacte, 15min, 60min).
 // v3 = v2 + aliments (repas) : JSON [{nom, quantite_g, glucides_100g, sucres_100g}], valeurs saisies par le parent.
 // v4 = v3 + revision, supprime, total_tape, motif ; aliments avec identité de fiche (D81, D82, D83).
 // v5 = mêmes colonnes ; aliments aussi sur un resucrage, avec portion, glucides donnés et champ tapé (D85, D86).
 //      Jamais de photo dans l'export d'analyse.
+// v6 = v5 + statut (fait, prevu) ; plusieurs motifs de resucrage, séparés par « | » (D92).
 import { resumeAliments, glucidesAliment } from "./aliments.js";
 
-export const SCHEMA = "saisie-app-5";
+export const SCHEMA = "saisie-app-6";
 export const PRECISIONS = { exacte: "Heure exacte", "15min": "À 15 min près", "60min": "À l'heure près" };
 export const COLONNES = [
   "id", "appareil_id", "appareil", "type", "date", "heure", "instant_utc", "fin_utc", "valeur", "unite", "detail",
   "intensite", "profil", "commentaire", "saisi_le_utc", "exporte_le_utc", "schema_version", "modifie_le_utc", "precision_heure", "aliments",
-  "revision", "supprime", "total_tape", "motif",
+  "revision", "supprime", "total_tape", "motif", "statut",
 ];
-export const MOTIFS = ["hypo_ressentie", "alarme", "valeur_basse", "au_doigt", "prevention", "autre"];
+export const MOTIFS = ["hypo_ressentie", "alarme", "valeur_basse", "au_doigt", "douleur", "prevention", "autre"];
+/** Motifs d'un resucrage, dans l'ordre de la liste (avant D92, une saisie n'en avait qu'un). */
+export const motifsDe = (s) => { const l = s.motifs ?? (s.motif ? [s.motif] : []); return MOTIFS.filter((m) => l.includes(m)); };
+
+/** Types qui peuvent être notés à l'avance. Une mesure, un resucrage ou une insuline rapide ne se prévoient pas. */
+export const PREVISIBLES = ["insuline_lente", "repas", "activite", "note"];
+export const finDe = (s) => s.fin ?? s.instant;
 
 export const TYPES = {
   resucrage: { libelle: "Resucrage", unite: "g" },
@@ -61,7 +68,7 @@ export function genererCsv(versions, appareilId, appareil, exporteLe, timeZone) 
       utc(s.saisiLe), utc(exporteLe), SCHEMA, utc(s.modifieLe ?? s.saisiLe), s.precision || "exacte",
       (s.type === "repas" || s.type === "resucrage") && s.aliments?.length ? JSON.stringify(s.aliments.map(alimentV5)) : "",
       String(s.revision || 1), s.supprime ? "1" : "0",
-      s.type === "repas" ? n(s.totalTape) : "", s.type === "resucrage" && MOTIFS.includes(s.motif) ? s.motif : "",
+      s.type === "repas" ? n(s.totalTape) : "", s.type === "resucrage" ? motifsDe(s).join("|") : "", s.statut === "prevu" ? "prevu" : "fait",
     ].map(champ).join(","));
   });
   return lignes.join("\n") + "\n";

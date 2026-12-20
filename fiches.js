@@ -1,6 +1,7 @@
 // Fiches aliments (D81, D82, contrat saisie-app-4) : une fiche par aliment, séparée des repas.
 // Fiche = { aliment_id, fiche_version, nom, etat_preparation, glucides_100g, sucres_100g, source_nutritionnelle, source_date,
 //           portions: [{ nom, g }] (conditionnement lu sur l'emballage, D85), resucrage (produit de resucrage, D85),
+//           repas (aliment de repas ; absent = oui, D92),
 //           favori, masquee, modifieLe }.
 // Un repas garde une copie des valeurs de la fiche utilisée ce jour-là : corriger une fiche ne réécrit jamais le passé.
 // Les fiches se corrigent dans « Journal · Mes aliments » ; dans un repas, on ne tape que le poids.
@@ -42,7 +43,7 @@ export function nouvelleFiche(champs, aliment_id, now) {
   return { aliment_id, fiche_version: 1, nom: champs.nom.trim(), etat_preparation: champs.etat_preparation || "inconnu",
     glucides_100g: champs.glucides_100g, sucres_100g: champs.sucres_100g ?? null,
     source_nutritionnelle: champs.source_nutritionnelle || "declaration", source_date: champs.source_date ?? null,
-    portions: champs.portions || [], resucrage: !!champs.resucrage, favori: !!champs.favori, masquee: false, modifieLe: now };
+    portions: champs.portions || [], resucrage: !!champs.resucrage, repas: champs.repas !== false, favori: !!champs.favori, masquee: false, modifieLe: now };
 }
 
 /** Fiche corrigée : version suivante si une valeur change, même version sinon. */

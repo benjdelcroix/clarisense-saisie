@@ -2,15 +2,16 @@
 // L'app ne calcule rien, ne propose rien et n'alerte pas. Les données restent sur le téléphone jusqu'à l'export.
 // Seul calcul affiché : glucides d'un aliment = poids × glucides pour 100 g de sa fiche. Aucune dose, aucun conseil.
 import { journal, reglages, demanderPersistance } from "./journal.js";
-import { genererCsv, nomFichier, resume, local, PRECISIONS, TYPES, MOTIFS } from "./export.js";
+import { genererCsv, nomFichier, resume, local, PRECISIONS, TYPES, MOTIFS, motifsDe, PREVISIBLES, finDe } from "./export.js";
 import { totalGlucides, lireCommune, grammes, lier } from "./aliments.js";
 import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrigerFiche, alimentDuRepas, migrer, trier, chercher,
   homonyme } from "./fiches.js";
 import { lireHeure, instantDe, maintenant } from "./heure.js";
 import { brouillon, aGarder } from "./brouillon.js";
-import { voixDisponible, ecouter, lireNombre } from "./voix.js";
 import { menus, menuDepuisLignes, lignesDuMenu } from "./menus.js";
 import { genererPaquet, nomPaquet, lirePaquet, comparer } from "./paquet.js";
+import { habituels, TYPES_HABITUELS, memeHabituel, instantDuJour, dejaNote, saisieDe } from "./habituels.js";
+import { photos, SORTES, reduire, enTexte, depuisTexte } from "./photos.js";
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const $ = (id) => document.getElementById(id);
@@ -21,9 +22,10 @@ const NOURRITURE = [["resucrage", "Resucrage"], ["repas", "Repas"]];
 const GROUPES = [["nourriture", "Nourriture"], ["doigt", "Au doigt"], ["insuline", "Insuline"],
   ["activite", "Activité"], ["note", "Note"]];
 const DUREES = [15, 30, 45, 60, 90];
-const LIB_MOTIFS = { hypo_ressentie: "Hypo ressentie", alarme: "Alarme", valeur_basse: "Valeur basse", au_doigt: "Au doigt",
-  prevention: "Prévention", autre: "Autre" };
+const LIB_MOTIFS = { hypo_ressentie: "Hypo ressentie", alarme: "Alarme", valeur_basse: "Valeur basse (capteur)", au_doigt: "Contrôle au doigt",
+  douleur: "Douleur (jambes…)", prevention: "Prévention", autre: "Autre" };
 const FAVORIS_MAX = 10;
+const PREVU_MAX = 60 * 86400000; // au-delà de 60 jours : sans doute une faute de frappe
 
 let onglet = "noter";
 let sousJournal = "journal"; // « Journal » ou « Mes aliments » (D82)
@@ -37,7 +39,7 @@ let confirmeJusqua = 0; // bouton « ✓ Enregistré » affiché jusqu'à cet in
 // jour = null : aujourd'hui, ou la veille si l'heure tapée est postérieure à maintenant ; sinon une date choisie.
 function formVide() {
   return { groupe: null, lente: null, valeur: "", detail: "", commentaire: "", heure: maintenant(Date.now(), ZONE), jour: null,
-    heureTouchee: false, duree: "", intensite: 0, profil: "", precision: "exacte", motif: "",
+    heureTouchee: false, duree: "", finHeure: "", intensite: 0, profil: "", precision: "exacte", motifs: [],
     modeRepas: null, aliments: [], recherche: "", choixOuverts: true, menu: null, menuManquants: [] };
 }
 
@@ -52,7 +54,7 @@ function formDe(s) {
     detail: s.detail || "", commentaire: s.commentaire || "", heure: local(s.instant, ZONE).heure, jour: local(s.instant, ZONE).date,
     heureTouchee: true,
     duree: s.fin != null ? String(Math.round((s.fin - s.instant) / MIN)) : "", intensite: s.intensite || 0, profil: s.profil || "",
-    precision: s.precision || "exacte", motif: s.motif || "",
+    precision: s.precision || "exacte", motifs: motifsDe(s),
     modeRepas: s.type === "repas" ? (detail ? "detail" : "total") : null,
     // chaque aliment garde la copie de fiche enregistrée avec le repas (valeurs du jour du repas)
     aliments: (s.aliments || []).map(ligneDepuisCopie), choixOuverts: false };
@@ -92,6 +94,24 @@ function nombre(t) {
 const alimentsSaisis = () => f.aliments.map((a) => alimentDuRepas(a.fiche, calculLigne(a)));
 
 const instantChoisi = (now) => instantDe(f.heure, f.jour, now, ZONE);
+/** Durée d'une activité en minutes : heure de fin tapée (même après minuit), sinon durée tapée ; null si inconnue. */
+function dureeChoisie() {
+  if (f.finHeure.trim()) {
+    const a = lireHeure(f.heure), b = lireHeure(f.finHeure);
+    if (!a || !b) return null;
+    const m = (h) => +h.slice(0, 2) * 60 + +h.slice(3);
+    return (m(b) - m(a) + 1440) % 1440 || null;
+  }
+  return /^\d+$/.test(f.duree.trim()) ? parseInt(f.duree, 10) || null : null;
+}
+const typeChoisi = () => ({ resucrage: "resucrage", doigt: "glycemie_capillaire", insuline: f.lente ? "insuline_lente" : "insuline_rapide",
+  repas: "repas", activite: "activite", note: "note" })[f.groupe];
+/** Fin de l'événement choisi (son heure s'il n'a pas de durée). Dans le futur, l'événement est « prévu » (D92). */
+function finChoisie(now) {
+  const i = instantChoisi(now);
+  return i == null ? null : i + (f.groupe === "activite" ? (dureeChoisie() || 0) * MIN : 0);
+}
+const aVenir = (now) => { const fin = finChoisie(now); return fin != null && fin > now + MIN; };
 const fmtHeure = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
 const fmtJour = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const fmtQuand = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -100,6 +120,7 @@ function jourLibelle(ms) {
   const d = local(ms, ZONE).date;
   if (d === local(Date.now(), ZONE).date) return "aujourd'hui";
   if (d === local(Date.now() - 86400000, ZONE).date) return "hier";
+  if (d === local(Date.now() + 86400000, ZONE).date) return "demain";
   return new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(ms);
 }
 
@@ -134,14 +155,15 @@ function erreur(now) {
     insuline: f.lente == null ? "Choisissez Rapide ou Lente." : v == null || v <= 0 || v > 100 ? "Dose en UI (ex. 2,5)." : null,
     repas: erreurRepas(v),
     activite: !f.detail.trim() ? "Indiquez l'activité."
-      : f.duree.trim() && !(/^\d+$/.test(f.duree.trim()) && parseInt(f.duree, 10) > 0) ? "Durée en minutes entières, sans virgule."
-        : f.duree && instantChoisi(now) != null && instantChoisi(now) + parseInt(f.duree, 10) * MIN > now + MIN
-          ? "La fin serait dans le futur : choisissez le début réel, ou laissez la durée vide." : null,
+      : f.finHeure.trim() && !lireHeure(f.finHeure) ? "Heure de fin en heures et minutes, ex. 12:00."
+        : f.finHeure.trim() && dureeChoisie() == null && lireHeure(f.heure) ? "La fin est à la même heure que le début."
+          : !f.finHeure.trim() && f.duree.trim() && dureeChoisie() == null ? "Durée en minutes entières, sans virgule." : null,
     note: !f.detail.trim() ? "Écrivez la note." : null,
   }[f.groupe];
   if (e) return e;
   if (instantChoisi(now) == null) return "Heure en heures et minutes, ex. 23:40.";
-  if (instantChoisi(now) > now + MIN) return "L'heure choisie est dans le futur.";
+  if (aVenir(now) && !PREVISIBLES.includes(typeChoisi())) return "L'heure choisie est dans le futur : ceci se note une fois fait.";
+  if (instantChoisi(now) > now + PREVU_MAX) return "Date trop lointaine : 60 jours au plus.";
   return null;
 }
 
@@ -203,12 +225,13 @@ function vueNoter() {
     el("h1", {}, "Noter"),
     repris && f.groupe ? el("div", { class: "en-cours", role: "status" },
       el("span", {}, `Saisie reprise, commencée à ${fmtHeure.format(repris.commenceLe)}. Pas encore enregistrée.`),
-      el("button", { type: "button", class: "bouton-texte", onclick: () => abandonner("noter") }, "Effacer")) : null,
+      el("button", { type: "button", class: "bouton-texte", onclick: () => effacerSaisie() }, "Effacer")) : null,
     section("Quoi ?", puces(GROUPES.map(([k, lib]) => puce(lib, k === "nourriture" ? estNourriture(g) : g === k, () => {
       if (k === "nourriture" ? !estNourriture(g) : g !== k) nouveauGroupe(k);
     })))),
     estNourriture(g) ? el("div", { class: "sous-groupes" }, puces(NOURRITURE.map(([k, lib]) => puce(lib, g === k, () => { if (g !== k) nouveauGroupe(k); },
       { class: "puce sous-groupe" })))) : null,
+    ...(g ? [] : [vueHabituels(), vuePrevus()]), // sous « Quoi ? » : un resucrage de nuit reste au même endroit, tout en haut
   ];
 
   if (g === "resucrage") blocs.push(...vueResucrage());
@@ -222,8 +245,12 @@ function vueNoter() {
     blocs.push(
       section("Activité", puces(detailsRecents("activite", ["Danse", "Récréation", "Vélo"]).map((d) => puce(d, f.detail === d, () => changer({ detail: d })))),
         champ("detail", "Activité")),
-      section("Durée (minutes)", puces(DUREES.map((m) => puce(String(m), f.duree === String(m), () => changer({ duree: String(m) })))),
-        champ("duree", "Autre durée, vide si inconnue", { numerique: true, decimal: false })),
+      sectionHeure("Début"),
+      section("Fin (facultatif)",
+        el("div", { class: "fin-ligne" }, champFin(), el("span", { class: "aide", id: "fin-duree" })),
+        el("p", { class: "discret" }, "Ou la durée en minutes :"),
+        puces(DUREES.map((m) => puce(String(m), !f.finHeure && f.duree === String(m), () => changer({ duree: String(m), finHeure: "" })))),
+        champDuree()),
       section("Intensité ressentie, de 1 à 10", puces(Array.from({ length: 10 }, (_, i) => i + 1).map((i) =>
         puce(String(i), f.intensite === i, () => changer({ intensite: f.intensite === i ? 0 : i }))))),
       section("Effort", puces(
@@ -233,9 +260,105 @@ function vueNoter() {
     blocs.push(section("Note", champ("detail", "Ce qui s'est passé", { lignes: 3 })));
   }
 
-  blocs.push(sectionHeure(g === "activite" ? "Début" : "Quand ?"));
+  if (g !== "activite") blocs.push(sectionHeure("Quand ?"));
   if (g && g !== "note") blocs.push(section("Commentaire", champ("commentaire", "Facultatif", { lignes: 2 })));
+  if (!edition && TYPES_HABITUELS.includes(typeChoisi())) blocs.push(el("button", { type: "button", class: "bouton-texte", id: "ajouter-habituel",
+    onclick: ajouterHabituel }, "☆ Ajouter aux habituels (à cocher chaque jour)"));
   return blocs;
+}
+
+/** Heure de fin d'une activité (8 h → 12 h) : remplace la durée. */
+function champFin() {
+  const n = el("input", { type: "text", id: "champ-fin", class: "cs-heure__champ", inputmode: "numeric", autocomplete: "off", maxlength: "5",
+    placeholder: "--:--", "aria-label": "Heure de fin, heures et minutes",
+    oninput: (e) => { f.finHeure = e.target.value; f.duree = ""; const d = $("champ-duree"); if (d) d.value = ""; majPied(); },
+    onchange: (e) => { const h = lireHeure(e.target.value); if (h) { f.finHeure = h; e.target.value = h; } render(); } });
+  n.value = f.finHeure;
+  return n;
+}
+function champDuree() {
+  const n = champ("duree", "Autre durée, vide si inconnue", { numerique: true, decimal: false });
+  n.id = "champ-duree";
+  n.addEventListener("input", () => { f.finHeure = ""; $("champ-fin").value = ""; majPied(); });
+  return n;
+}
+
+// ------------------------------------------------------------------ habituels et événements prévus (D92)
+const libelleHabituel = (h) => [TYPES[h.type].libelle, h.valeur != null ? `${txt(h.valeur)} UI` : null, h.detail || null,
+  h.duree ? `${h.duree} min` : null].filter(Boolean).join(" · ");
+const statutA = (fin, now) => (fin > now + MIN ? "prevu" : "fait");
+const quandTexte = (ms) => `${jourLibelle(ms)} ${fmtHeure.format(ms)}`;
+
+function ajouterHabituel() {
+  const now = Date.now();
+  const e = erreur(now);
+  if (e) { alert(`Remplissez d'abord la saisie. ${e}`); return; }
+  const type = typeChoisi();
+  const h = { id: crypto.randomUUID(), type, heure: lireHeure(f.heure), valeur: type === "activite" ? null : nombre(f.valeur),
+    detail: f.detail.trim(), duree: type === "activite" ? dureeChoisie() : null, profil: type === "activite" ? f.profil : "" };
+  if (habituels.tous().some((x) => memeHabituel(x, h))) { snackbar("Déjà dans les habituels", () => {}, "OK", 4000); return; }
+  if (!confirm(`Ajouter aux habituels : ${libelleHabituel(h)} à ${h.heure} ?\n\nRien ne sera noté tout seul : vous le cocherez chaque jour. La saisie en cours reste à enregistrer.`)) return;
+  habituels.ajouter(h);
+  snackbar(`Habituel ajouté · ${libelleHabituel(h)} à ${h.heure}`, () => { habituels.retirer(h.id); render(); });
+}
+
+function vueHabituels() {
+  const l = habituels.tous();
+  if (!l.length) return null;
+  const now = Date.now();
+  const saisies = journal.courantes();
+  return section("Habituels du jour", ...l.map((h) => {
+    const i = instantDuJour(h, now, ZONE);
+    const s = dejaNote(h, saisies, i);
+    const etat = !s ? `à cocher · ${quandTexte(i)}` : s.statut === "prevu" ? `prévu · ${quandTexte(s.instant)}, à confirmer après` : `noté · ${quandTexte(s.instant)}`;
+    return el("div", { class: "habituel" },
+      el("button", { type: "button", class: "case", "aria-pressed": String(!!s), disabled: !!s, onclick: () => cocherHabituel(h, i) },
+        el("span", { class: "case-coche", "aria-hidden": "true" }, !s ? "" : s.statut === "prevu" ? "…" : "✓"),
+        el("span", {}, el("b", {}, libelleHabituel(h)), el("span", { class: "sous" }, etat))),
+      el("button", { type: "button", class: "suppr", "aria-label": `Retirer des habituels : ${libelleHabituel(h)}`, onclick: () => {
+        if (confirm(`Retirer « ${libelleHabituel(h)} à ${h.heure} » des habituels ? Ce qui est déjà noté ne change pas.`)) { habituels.retirer(h.id); render(); } } }, "✕"));
+  }));
+}
+function cocherHabituel(h, i) {
+  const now = Date.now();
+  const s = saisieDe(h, i, crypto.randomUUID(), now);
+  s.statut = statutA(finDe(s), now);
+  // une touche par erreur ne doit pas noter une dose : toujours une question
+  if (!confirm(s.statut === "prevu" ? `Prévoir : ${libelleHabituel(h)}, ${quandTexte(i)} ?\n\nCe n'est pas encore noté comme fait : vous le confirmerez ensuite.`
+    : `Noter comme fait : ${libelleHabituel(h)}, ${quandTexte(i)} ?`)) return;
+  const v = journal.enregistrer(s);
+  render();
+  snackbar(`${s.statut === "prevu" ? "Prévu" : "Enregistré"} · ${resume(s)}`, () => { journal.supprimer(v); render(); });
+}
+
+const prevus = () => journal.courantes().filter((s) => s.statut === "prevu").sort((a, b) => a.instant - b.instant);
+function vuePrevus() {
+  const now = Date.now();
+  const l = prevus();
+  if (!l.length) return null;
+  const passe = l.filter((s) => finDe(s) <= now + MIN), futur = l.filter((s) => finDe(s) > now + MIN);
+  const ligne = (s, fini) => el("div", { class: "prevu" },
+    el("div", {}, el("b", {}, resume(s)), el("div", { class: "sous" }, quandTexte(s.instant) + (s.fin != null ? ` → ${fmtHeure.format(s.fin)}` : ""))),
+    el("div", { class: "prevu-actions" },
+      fini ? el("button", { type: "button", class: "puce", onclick: () => confirmerPrevu(s) }, "✓ Fait comme prévu") : null,
+      el("button", { type: "button", class: "puce", onclick: () => corrigerSaisie(s) }, "Modifier"),
+      el("button", { type: "button", class: "puce", onclick: () => supprimer(s) }, fini ? "Pas fait" : "Retirer")));
+  return el("div", {},
+    passe.length ? section("À confirmer", ...passe.map((s) => ligne(s, true))) : null,
+    futur.length ? section("Prévu", ...futur.map((s) => ligne(s, false))) : null);
+}
+function confirmerPrevu(s) {
+  const now = Date.now();
+  journal.enregistrer({ ...s, statut: "fait", confirmeLe: now, modifieLe: now });
+  render();
+  snackbar(`Confirmé · ${resume(s)}`, () => { journal.restaurer(s); render(); });
+}
+
+/** Efface toute la saisie en cours ; « Annuler » la ramène. */
+function effacerSaisie() {
+  const avant = f;
+  abandonner("noter");
+  snackbar("Saisie effacée", () => { f = avant; render(); });
 }
 
 // Resucrage (D81, D82) : pas de quantités génériques. « Déjà noté » dans une rangée de hauteur fixe, toujours au même
@@ -253,10 +376,10 @@ function vueResucrage() {
         : el("span", { class: "discret" }, "Aucun produit de resucrage : créez-en un, ou tapez les grammes ci-dessous.")),
       el("button", { type: "button", class: "bouton-texte", onclick: () => ouvrirFiche(null, { onglet: "noter", resucrage: true }) }, "+ Nouveau produit")),
     ...(f.aliments.length ? [section("Quantité donnée", ligneAliment(f.aliments[0], 0))] : [
-      section("GDG réellement pris (grammes de glucides)", avecMicro(champ("valeur", "g de glucides", { numerique: true, gros: true }),
-        "GDG pris", "g de glucides (GDG)", (n) => changer({ valeur: txt(n) }))),
+      section("GDG réellement pris (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })),
       section("Produit (facultatif)", champ("detail", "Produit"))]),
-    section("Pourquoi ? (facultatif)", puces(MOTIFS.map((m) => puce(LIB_MOTIFS[m], f.motif === m, () => changer({ motif: f.motif === m ? "" : m }))))),
+    section("Pourquoi ? (facultatif, plusieurs choix possibles)", puces(MOTIFS.map((m) => puce(LIB_MOTIFS[m], f.motifs.includes(m),
+      () => changer({ motifs: f.motifs.includes(m) ? f.motifs.filter((x) => x !== m) : [...f.motifs, m] }))))),
   ];
 }
 
@@ -265,7 +388,9 @@ function sectionHeure(titre) {
   const now = Date.now();
   const hier = local(now - 86400000, ZONE).date;
   const auj = local(now, ZONE).date;
-  const autreJour = f.jour != null && f.jour !== hier && f.jour !== auj;
+  const demain = local(now + 86400000, ZONE).date;
+  const autreJour = f.jour != null && ![hier, auj, demain].includes(f.jour);
+  const prevoir = !f.groupe || PREVISIBLES.includes(typeChoisi());
   const champHeure = el("input", { type: "text", id: "champ-heure", class: "cs-heure__champ", inputmode: "numeric", autocomplete: "off",
     maxlength: "5", "aria-label": `${titre} heure et minutes`,
     oninput: (e) => { f.heure = e.target.value; f.heureTouchee = true; majPied(); },
@@ -277,9 +402,11 @@ function sectionHeure(titre) {
         el("button", { type: "button", class: "puce", onclick: () => changer({ heure: maintenant(Date.now(), ZONE), jour: null, heureTouchee: true }) }, "Maintenant"))),
     puces(
       puce("Hier", f.jour === hier, () => changer({ jour: f.jour === hier ? null : hier })),
+      puce("Aujourd'hui", f.jour === auj, () => changer({ jour: f.jour === auj ? null : auj })),
+      prevoir ? puce("Demain", f.jour === demain, () => changer({ jour: f.jour === demain ? null : demain })) : null,
       puce("Autre jour…", autreJour, () => changer({ jour: autreJour ? null : local(now - 2 * 86400000, ZONE).date })),
     ),
-    autreJour ? el("input", { type: "date", class: "champ", "aria-label": "Jour", max: auj, value: f.jour,
+    autreJour ? el("input", { type: "date", class: "champ", "aria-label": "Jour", max: prevoir ? local(now + PREVU_MAX, ZONE).date : auj, value: f.jour,
       oninput: (e) => { f.jour = e.target.value || null; majPied(); } }) : null,
     el("div", { class: "precision" }, puces(Object.entries(PRECISIONS).map(([k, lib]) => puce(lib, f.precision === k, () => changer({ precision: k }))))),
     el("p", { class: "aide", id: "pour" }));
@@ -349,8 +476,7 @@ function vueRepas() {
     puce("Total en grammes", f.modeRepas === "total", () => changer({ modeRepas: "total" })),
     puce("Détail des aliments", f.modeRepas === "detail", () => changer({ modeRepas: "detail", choixOuverts: !f.aliments.length }))))];
   if (f.modeRepas === "total") {
-    blocs.push(section("GDG du repas (grammes de glucides)", avecMicro(champ("valeur", "g de glucides", { numerique: true, gros: true }),
-      "GDG du repas", "g de glucides (GDG)", (n) => changer({ valeur: txt(n) }))));
+    blocs.push(section("GDG du repas (grammes de glucides)", champ("valeur", "g de glucides", { numerique: true, gros: true })));
     // rien ne se perd en silence : le détail déjà commencé est signalé
     const n = f.aliments.length;
     if (n) blocs.push(el("p", { class: "signal" }, (n === 1 ? "1 aliment détaillé ne sera pas enregistré" : `${n} aliments détaillés ne seront pas enregistrés`)
@@ -377,9 +503,7 @@ function ligneAliment(a0, i) {
   const boite = (par, libelle, unite) => el("label", { class: "lie", id: `alim-${i}-${par}-boite` },
     el("span", { class: "lie-titre" }, libelle),
     el("span", { class: "lie-ligne" }, el("input", { type: "text", class: "champ lie-champ" + (par === "poids" ? " poids" : ""), inputmode: "decimal",
-      autocomplete: "off", id: `alim-${i}-${par}`, "aria-label": `${libelle} de ${fiche.nom}`, value: a[CHAMP_PAR[par]], oninput: saisir(par) }), unite,
-      boutonMicro(`${libelle} de ${fiche.nom}`, par === "portions" ? portion.nom : par === "glucides" ? "g de glucides (GDG)" : `g de ${fiche.nom}`,
-        (n) => { a.par = par; a[CHAMP_PAR[par]] = txt(n); render(); })),
+      autocomplete: "off", id: `alim-${i}-${par}`, "aria-label": `${libelle} de ${fiche.nom}`, value: a[CHAMP_PAR[par]], oninput: saisir(par) }), unite),
     el("span", { class: "lie-etat", id: `alim-${i}-${par}-etat` }));
   const choisirPortion = (k) => {
     if (a.portion === k) { // portion retirée : le poids calculé devient la saisie
@@ -428,7 +552,7 @@ function choixAliments() {
     return el("button", { type: "button", class: "bouton-texte", onclick: () => { f.choixOuverts = true; render(); $("recherche")?.focus(); } }, "+ Ajouter un aliment");
   }
   const deja = new Set(f.aliments.map((a) => a.fiche.aliment_id));
-  const favs = trier(fiches.toutes()).filter((x) => x.favori && !deja.has(x.aliment_id)).slice(0, FAVORIS_MAX);
+  const favs = trier(fiches.toutes()).filter((x) => x.favori && x.repas !== false && !deja.has(x.aliment_id)).slice(0, FAVORIS_MAX);
   return el("div", { class: "choix-aliments" },
     favs.length ? puces(favs.map((x) => puce(`★ ${x.nom}`, false, () => ajouterAliment(x)))) : null,
     el("input", { type: "search", id: "recherche", class: "champ", placeholder: "Chercher un aliment", "aria-label": "Chercher un aliment",
@@ -456,53 +580,15 @@ function majAliments() {
   f.aliments.forEach((a, i) => { if (a.par) majLiee(a, i); });
 }
 
-// ------------------------------------------------------------------ dictée d'un nombre (D89)
-// 🎤 à côté d'une case : l'app montre ce qu'elle a compris ; rien n'entre dans la case sans « Confirmer ».
-const avecMicro = (champ, libelle, unite, appliquer) => el("div", { class: "avec-micro" }, champ, boutonMicro(libelle, unite, appliquer));
-function boutonMicro(libelle, unite, appliquer) {
-  if (!voixDisponible()) return null;
-  return el("button", { type: "button", class: "micro", "aria-label": `Dicter : ${libelle}`, onclick: () => dicter(libelle, unite, appliquer) }, "🎤");
-}
-async function dicter(libelle, unite, appliquer) {
-  const d = $("dialogue-voix");
-  let lu = null;
-  $("voix-titre").textContent = `Dicter : ${libelle}`;
-  $("voix-confirmer").onclick = () => { d.close(); if (lu != null) appliquer(lu); };
-  $("voix-annuler").onclick = () => d.close();
-  $("voix-reessayer").onclick = () => ecoute();
-  if (!d.open) d.showModal();
-  async function ecoute() {
-    lu = null;
-    $("voix-confirmer").disabled = true; $("voix-reessayer").hidden = true;
-    $("voix-etat").textContent = "J'écoute… dites seulement le nombre.";
-    $("voix-entendu").textContent = ""; $("voix-valeur").textContent = ""; $("voix-info").textContent = "";
-    try {
-      const { textes, local } = await ecouter();
-      const n = lireNombre(textes[0]);
-      $("voix-entendu").textContent = `Entendu : « ${textes[0]} »`;
-      $("voix-info").textContent = local ? "Reconnu sur le téléphone." : "Reconnu par le service du téléphone (Google ou Apple), comme pour la dictée des messages.";
-      if (n == null || !(n > 0)) { $("voix-etat").textContent = "Pas de nombre sûr : réessayez, ou tapez-le."; }
-      else {
-        lu = n;
-        $("voix-etat").textContent = "Vérifiez avant de confirmer :";
-        $("voix-valeur").textContent = `${txt(n)} ${unite}`;
-        $("voix-confirmer").disabled = false;
-      }
-    } catch (e) { $("voix-etat").textContent = e.message; }
-    $("voix-reessayer").hidden = false;
-  }
-  ecoute();
-}
-
 // ------------------------------------------------------------------ fiche aliment (D81) : la seule place où l'on change ses valeurs
 function ouvrirFiche(fiche, retour, nom = "") {
   const aujourdHui = local(Date.now(), ZONE).date;
   ficheOuverte = { fiche, retour, erreur: "",
-    b: fiche ? { nom: fiche.nom, glucides: txt(fiche.glucides_100g), sucres: txt(fiche.sucres_100g), etat: fiche.etat_preparation,
+    b: fiche ? { id: fiche.aliment_id, nom: fiche.nom, glucides: txt(fiche.glucides_100g), sucres: txt(fiche.sucres_100g), etat: fiche.etat_preparation,
       source: fiche.source_nutritionnelle, date: fiche.source_date || "", favori: !!fiche.favori,
-      portions: (fiche.portions || []).map((p) => ({ nom: p.nom, g: txt(p.g) })), resucrage: !!fiche.resucrage }
-      : { nom, glucides: "", sucres: "", etat: "inconnu", source: "etiquette", date: aujourdHui, favori: false,
-        portions: [], resucrage: !!retour.resucrage } };
+      portions: (fiche.portions || []).map((p) => ({ nom: p.nom, g: txt(p.g) })), resucrage: !!fiche.resucrage, repas: fiche.repas !== false }
+      : { id: crypto.randomUUID(), nom, glucides: "", sucres: "", etat: "inconnu", source: "etiquette", date: aujourdHui, favori: false,
+        portions: [], resucrage: !!retour.resucrage, repas: !retour.resucrage } };
   render(); $("ecran").scrollTop = 0;
 }
 function fermerFiche() {
@@ -514,16 +600,16 @@ function brouillonVersChamps(b) {
   return { nom: b.nom.trim(), glucides_100g: nombre(b.glucides), sucres_100g: nombre(b.sucres), etat_preparation: b.etat,
     source_nutritionnelle: b.source, source_date: b.source === "declaration" ? null : b.date || null, favori: b.favori,
     portions: (b.portions || []).filter((p) => p.nom.trim() || p.g.trim()).map((p) => ({ nom: p.nom.trim(), g: nombre(p.g) })),
-    resucrage: !!b.resucrage };
+    resucrage: !!b.resucrage, repas: b.repas !== false };
 }
 function enregistrerFiche() {
   const { fiche, b, retour } = ficheOuverte;
   const champs = brouillonVersChamps(b);
-  const e = erreurFiche(champs) || (homonyme(fiches.toutes(), champs.nom, fiche?.aliment_id) ? "Un aliment porte déjà ce nom dans « Mes aliments »." : null);
+  const e = erreurFiche(champs) || (!champs.repas && !champs.resucrage ? "Cochez Aliment, Resucrage, ou les deux." : null) || (homonyme(fiches.toutes(), champs.nom, fiche?.aliment_id) ? "Un aliment porte déjà ce nom dans « Mes aliments »." : null);
   if (e) { ficheOuverte.erreur = e; render(); return; }
   const now = Date.now();
   const actuelle = fiche ? fiches.parId(fiche.aliment_id) : null;
-  const nouvelle = fiches.enregistrer(actuelle ? corrigerFiche(actuelle, champs, now) : nouvelleFiche(champs, crypto.randomUUID(), now));
+  const nouvelle = fiches.enregistrer(actuelle ? corrigerFiche(actuelle, champs, now) : nouvelleFiche(champs, b.id || crypto.randomUUID(), now));
   if (retour.index != null && f.aliments[retour.index]) { // le repas prend la fiche corrigée et ses portions
     const a = f.aliments[retour.index];
     const p = a.portion != null ? a.portions[a.portion] : null;
@@ -549,6 +635,10 @@ function vueFiche() {
     el("h1", {}, fiche ? "Fiche aliment" : "Nouvel aliment"),
     fiche ? el("p", { class: "aide" }, `Version ${fiche.fiche_version}. Corriger une valeur crée une nouvelle version ; les repas déjà notés gardent les valeurs d'avant.`) : null,
     section("Nom", entree("nom", "Nom de l'aliment", false)),
+    section("À utiliser pour", puces(puce("Aliment", b.repas !== false, () => changerB({ repas: b.repas === false })),
+      puce("Resucrage", !!b.resucrage, () => changerB({ resucrage: !b.resucrage }))),
+    el("p", { class: "discret" }, "Les deux si besoin. Resucrage : proposé en tête de l'écran Resucrage.")),
+    sectionPhotos(b.id),
     section("Glucides pour 100 g", entree("glucides", "g pour 100 g", true)),
     section("Dont sucres pour 100 g (facultatif)", entree("sucres", "g pour 100 g", true)),
     el("p", { class: "discret" }, "Sur l'étiquette, colonne « pour 100 g » : la ligne « Glucides » (pas « dont sucres », pas « fibres »). "
@@ -569,17 +659,63 @@ function vueFiche() {
         el("span", {}, "g"),
         el("button", { type: "button", class: "suppr", "aria-label": `Retirer la portion ${k + 1}`, onclick: () => { b.portions.splice(k, 1); render(); } }, "✕"))),
       el("button", { type: "button", class: "bouton-texte", onclick: () => { b.portions = [...(b.portions || []), { nom: "", g: "" }]; render(); } }, "+ Ajouter une portion")),
-    section("Resucrage", puces(puce("Produit de resucrage", !!b.resucrage, () => changerB({ resucrage: !b.resucrage }))),
-      el("p", { class: "discret" }, "Proposé en tête de l'écran Resucrage.")),
     section("Favori", puces(puce("★ Favori", b.favori, () => changerB({ favori: !b.favori })))),
     ficheOuverte.erreur ? el("p", { class: "signal", role: "alert" }, ficheOuverte.erreur) : null,
     el("div", { class: "actions-fiche" },
       el("button", { type: "button", class: "bouton-principal", onclick: enregistrerFiche }, "Enregistrer la fiche"),
-      el("button", { type: "button", class: "bouton-texte", onclick: fermerFiche }, "Annuler")),
+      el("button", { type: "button", class: "bouton-texte", onclick: () => { oublierPhotosSansFiche(b.id); fermerFiche(); } }, "Annuler")),
     fiche && !fiche.masquee && fiches.parId(fiche.aliment_id) ? el("button", { type: "button", class: "bouton-texte",
       onclick: () => { fiches.enregistrer(corrigerFiche(fiches.parId(fiche.aliment_id), { masquee: true }, Date.now())); fermerFiche(); } },
     "Masquer cet aliment (doublon, faute de frappe)") : null,
   ];
+}
+
+// ------------------------------------------------------------------ photos d'une fiche (D85, D92)
+const urls = new Map(); // « id|sorte » → adresse locale de la photo
+const oublierUrl = (k) => { URL.revokeObjectURL(urls.get(k)); urls.delete(k); };
+async function urlPhoto(id, sorte) {
+  const k = `${id}|${sorte}`;
+  if (!urls.has(k)) { const b = await photos.lire(id, sorte); if (b && !urls.has(k)) urls.set(k, URL.createObjectURL(b)); }
+  return urls.get(k) || null;
+}
+function sectionPhotos(id) {
+  const zone = el("div", { class: "photos" });
+  const remplir = async () => {
+    const cases = await Promise.all(Object.entries(SORTES).map(async ([sorte, lib]) => {
+      const url = await urlPhoto(id, sorte);
+      const choix = el("input", { type: "file", accept: "image/*", hidden: true, "data-sorte": sorte, onchange: async (e) => {
+        const fichier = e.target.files?.[0]; if (!fichier) return;
+        try { await photos.ecrire(id, sorte, await reduire(fichier)); oublierUrl(`${id}|${sorte}`); await remplir(); }
+        catch (x) { alert(x.message || "La photo n'a pas pu être gardée."); }
+      } });
+      return el("div", { class: "photo-case" }, choix,
+        url ? el("button", { type: "button", class: "photo-vue", "aria-label": `Agrandir : ${lib}`, onclick: () => voirPhoto(url, lib) }, el("img", { src: url, alt: lib }))
+          : el("button", { type: "button", class: "photo-vide", onclick: () => choix.click() }, `📷 ${lib}`),
+        url ? el("div", { class: "photo-actions" }, el("span", {}, lib),
+          el("button", { type: "button", class: "bouton-texte", onclick: () => choix.click() }, "Remplacer"),
+          el("button", { type: "button", class: "bouton-texte", onclick: async () => {
+            if (!confirm(`Supprimer la photo « ${lib} » ?`)) return;
+            await photos.effacer(id, sorte); oublierUrl(`${id}|${sorte}`); remplir(); } }, "Supprimer")) : null);
+    }));
+    zone.replaceChildren(...cases);
+  };
+  remplir().catch(() => zone.replaceChildren(el("p", { class: "discret" }, "Les photos ne sont pas disponibles sur ce téléphone.")));
+  return section("Photos (facultatif)", zone, el("p", { class: "discret" }, "Cadrez l'emballage seulement. La photo est gardée tout de suite, sur ce téléphone ; "
+    + "elle ne part que dans la sauvegarde des aliments."));
+}
+function voirPhoto(url, lib) {
+  const i = $("photo-grande"); i.src = url; i.alt = lib;
+  $("dialogue-photo").showModal();
+}
+/** Photos d'une fiche jamais enregistrée (création annulée) : supprimées. Celles des fiches existantes ne bougent pas. */
+async function oublierPhotosSansFiche(id = null) {
+  try {
+    const connus = new Set(fiches.toutes().map((x) => x.aliment_id));
+    if (!id && !connus.size) return; // fiches illisibles ou absentes : ne rien effacer
+    if (!id && ficheOuverte) connus.add(ficheOuverte.b.id);
+    for (const p of await photos.liste()) if (!connus.has(p.aliment_id) && (!id || id === p.aliment_id)) {
+      await photos.effacer(p.aliment_id, p.sorte); oublierUrl(`${p.aliment_id}|${p.sorte}`); }
+  } catch { /* stockage des photos indisponible */ }
 }
 
 // ------------------------------------------------------------------ pied fixe : total du repas et heure (D81)
@@ -596,11 +732,16 @@ function majPied() {
     bouton.disabled = true; bouton.dataset.etat = "enregistre"; bouton.textContent = "✓ Enregistré";
   } else {
     bouton.disabled = !!e; bouton.dataset.etat = e ? "incomplet" : "pret";
-    bouton.textContent = `${e && f.groupe ? "À compléter" : edition ? "Enregistrer la correction" : "Enregistrer"}${quand ? " · " + quand : ""}`;
+    bouton.textContent = `${e && f.groupe ? "À compléter" : f.groupe && aVenir(now) ? "Prévoir" : edition ? (edition.statut === "prevu" ? "Enregistrer comme fait" : "Enregistrer la correction") : "Enregistrer"}${quand ? " · " + quand : ""}`;
   }
   garderBrouillon();
+  $("effacer").hidden = !f.groupe || !!edition;
   const pour = $("pour");
-  if (pour) pour.textContent = i != null ? `Pour ${f.precision !== "exacte" ? "≈ " : ""}${jourLibelle(i)} ${fmtHeure.format(i)}` : "";
+  if (pour) pour.textContent = i != null ? `Pour ${f.precision !== "exacte" ? "≈ " : ""}${jourLibelle(i)} ${fmtHeure.format(i)}`
+    + (f.groupe && !e && aVenir(now) ? ". Prévu : à confirmer une fois fait, pas compté avant."
+      : f.jour == null && jourLibelle(i) === "hier" && (!f.groupe || PREVISIBLES.includes(typeChoisi())) ? ". Pour le prévoir, touchez « Aujourd'hui »." : "") : "";
+  const fd = $("fin-duree");
+  if (fd) { const d = dureeChoisie(); fd.textContent = d && i != null ? `${fmtHeure.format(i)} → ${fmtHeure.format(i + d * MIN)} · ${d >= 60 ? `${Math.floor(d / 60)} h ${d % 60 ? String(d % 60).padStart(2, "0") : ""}`.trim() : `${d} min`}` : ""; }
   const t = $("pied-total");
   let total = null;
   if (f.groupe === "repas" && f.modeRepas === "detail" && f.aliments.length) {
@@ -623,18 +764,18 @@ function enregistrer() {
   const now = Date.now();
   if (erreur(now)) return;
   const debut = instantChoisi(now);
-  const type = { resucrage: "resucrage", doigt: "glycemie_capillaire", insuline: f.lente ? "insuline_lente" : "insuline_rapide",
-    repas: "repas", activite: "activite", note: "note" }[f.groupe];
-  const duree = parseInt(f.duree, 10);
+  const type = typeChoisi();
+  const duree = type === "activite" ? dureeChoisie() : null;
   const detaille = type === "repas" && f.modeRepas === "detail";
   const produit = type === "resucrage" && f.aliments.length > 0;
   const s = {
     id: edition?.id ?? crypto.randomUUID(), type, instant: debut,
-    fin: type === "activite" && duree > 0 ? debut + duree * MIN : null,
+    fin: duree ? debut + duree * MIN : null,
     valeur: type === "activite" || type === "note" ? null : detaille || produit ? totalGlucides(alimentsSaisis()) : nombre(f.valeur),
     aliments: detaille || produit ? alimentsSaisis() : null,
     totalTape: detaille ? nombre(f.valeur) : null,
-    motif: type === "resucrage" && f.motif ? f.motif : null,
+    motifs: type === "resucrage" ? motifsDe(f) : [],
+    statut: aVenir(now) ? "prevu" : "fait", habituel: edition?.habituel ?? null,
     detail: f.detail.trim(),
     intensite: type === "activite" && f.intensite >= 1 ? f.intensite : null,
     profil: type === "activite" ? f.profil : "",
@@ -646,7 +787,7 @@ function enregistrer() {
   edition = null; f = formVide(); repris = null; brouillon.effacer();
   confirmeJusqua = Date.now() + 3000; setTimeout(majPied, 3100);
   if (ancien) allerA("journal"); else { render(); $("ecran").scrollTop = 0; }
-  snackbar(`${ancien ? "Corrigé" : "Enregistré"} · ${resume(s)}`, () => {
+  snackbar(`${s.statut === "prevu" ? "Prévu" : ancien ? (ancien.statut === "prevu" ? "Confirmé" : "Corrigé") : "Enregistré"} · ${resume(s)}`, () => {
     if (ancien) journal.restaurer(ancien); else journal.supprimer(enregistree);
     render();
   });
@@ -675,7 +816,7 @@ function vueMesAliments() {
       el("p", { class: r.sauvegardeAliments ? "discret" : "ancien" }, r.sauvegardeAliments ? `Dernière sauvegarde : ${fmtQuand.format(r.sauvegardeAliments)}` : "Jamais sauvegardé"),
       el("button", { type: "button", class: "bouton-principal", onclick: sauvegarderAliments }, "Sauvegarder et partager"),
       el("button", { type: "button", class: "bouton-texte", onclick: () => $("fichier-paquet").click() }, "Importer une sauvegarde"),
-      el("p", { class: "discret" }, "Le fichier contient les fiches (valeurs, portions, favoris) et les menus, sans aucun repas. "
+      el("p", { class: "discret" }, "Le fichier contient les fiches (valeurs, portions, favoris, photos) et les menus, sans aucun repas. "
         + "Gardez-le (Drive, mail…) ; il sert aussi à copier les aliments sur l'autre téléphone.")),
     el("p", { class: "aide" }, "Les fiches de vos aliments. Les 10 premiers favoris ★ sont proposés en tête d'un repas. "
       + "Corriger une fiche ne change pas les repas déjà notés."),
@@ -686,7 +827,7 @@ function vueMesAliments() {
         el("div", {}, x.nom),
         el("div", { class: "sous" }, [`${txt(x.glucides_100g)} g de glucides /100 g`, x.sucres_100g != null ? `dont sucres ${txt(x.sucres_100g)} g` : null,
           x.etat_preparation !== "inconnu" ? ETATS[x.etat_preparation].toLowerCase() : null,
-          ...(x.portions || []).map((p) => `${p.nom} ${txt(p.g)} g`), x.resucrage ? "resucrage" : null, provenance(x)].filter(Boolean).join(" · "))))),
+          ...(x.portions || []).map((p) => `${p.nom} ${txt(p.g)} g`), x.resucrage ? (x.repas === false ? "resucrage seulement" : "aliment et resucrage") : null, provenance(x)].filter(Boolean).join(" · "))))),
     section("Menus habituels", ...(menus.tous().length ? menus.tous().map((m) => el("div", { class: "ligne" },
       el("div", { class: "corps" }, el("div", {}, m.nom),
         el("div", { class: "sous" }, m.lignes.map((l) => l.valeur != null
@@ -702,7 +843,7 @@ function vueMesAliments() {
 }
 
 /** Resucrages récents sans motif (36 h) : relancés le matin dans le journal, sans jamais bloquer (D82). */
-const sansMotif = () => journal.courantes().filter((s) => s.type === "resucrage" && !s.motif && Date.now() - s.instant < 36 * 3600000);
+const sansMotif = () => journal.courantes().filter((s) => s.type === "resucrage" && !motifsDe(s).length && Date.now() - s.instant < 36 * 3600000);
 
 /** Ouvre une saisie en correction ; une autre saisie en cours n'est jamais perdue sans le demander. */
 function corrigerSaisie(s) {
@@ -721,13 +862,14 @@ function bandeauEnCours() {
 
 function vueJournal() {
   const r = reglages.lire();
-  const saisies = journal.courantes();
+  const saisies = journal.courantes().filter((s) => s.statut !== "prevu");
   const dernier = r.dernierExport ?? null;
   const nouvelles = journal.toutes().filter((s) => dernier == null || s.modifieLe > dernier).length;
   const ancien = dernier == null || Date.now() - dernier > 48 * 3600000;
   const manque = sansMotif();
   const blocs = [
     bandeauEnCours(),
+    vuePrevus(),
     el("div", { class: "carte" },
       el("div", { class: "titre-carte" }, `Ce téléphone : ${r.appareil || "?"}`,
         el("button", { type: "button", class: "bouton-texte", onclick: demanderNom }, "Renommer")),
@@ -746,10 +888,11 @@ function vueJournal() {
     const d = local(s.instant, ZONE).date;
     if (d !== jour) { jour = d; blocs.push(el("div", { class: "jour" }, fmtJour.format(s.instant))); }
     const apres = (s.saisiLe - s.instant) / MIN;
-    const sous = [s.motif ? `motif : ${LIB_MOTIFS[s.motif].toLowerCase()}` : null, s.commentaire || null,
+    const sous = [motifsDe(s).length ? `motif : ${motifsDe(s).map((m) => LIB_MOTIFS[m].toLowerCase()).join(", ")}` : null, s.commentaire || null,
       s.precision && s.precision !== "exacte" ? PRECISIONS[s.precision].toLowerCase() : null,
       apres > 10 ? `noté après coup, le ${fmtQuand.format(s.saisiLe)}` : null,
-      s.modifieLe > s.saisiLe ? `corrigé le ${fmtQuand.format(s.modifieLe)}` : null].filter(Boolean).join(" · ");
+      s.confirmeLe ? `prévu à l'avance, confirmé le ${fmtQuand.format(s.confirmeLe)}` : null,
+      s.modifieLe > s.saisiLe && s.modifieLe !== s.confirmeLe ? `corrigé le ${fmtQuand.format(s.modifieLe)}` : null].filter(Boolean).join(" · ");
     blocs.push(el("div", { class: "ligne" },
       el("span", { class: "heure" }, (s.precision && s.precision !== "exacte" ? "≈" : "") + fmtHeure.format(s.instant)),
       el("div", { class: "corps", role: "button", tabindex: "0", onclick: () => corrigerSaisie(s) },
@@ -777,9 +920,14 @@ async function partagerFichier(fichier, marquer) {
   document.body.append(a); a.click(); a.remove();
   snackbar("Fichier lancé. Est-il bien enregistré ?", marquer, "Oui, enregistré", 30000);
 }
-function sauvegarderAliments() {
+async function sauvegarderAliments() {
   const r = reglages.lire(); const now = Date.now();
-  const json = JSON.stringify(genererPaquet(fiches.toutes(), menus.tous(), r.appareil, now), null, 1);
+  const images = [];
+  try {
+    const connus = new Set(fiches.toutes().map((x) => x.aliment_id));
+    for (const p of await photos.liste()) if (connus.has(p.aliment_id)) images.push({ ...p, jpeg: await enTexte(await photos.lire(p.aliment_id, p.sorte)) });
+  } catch { if (!confirm("Les photos n'ont pas pu être lues. Sauvegarder les aliments sans leurs photos ?")) return; }
+  const json = JSON.stringify(genererPaquet(fiches.toutes(), menus.tous(), r.appareil, now, images), null, 1);
   partagerFichier(new File([json], nomPaquet(r.appareil, now), { type: "application/json" }),
     () => { reglages.modifier({ sauvegardeAliments: now }); render(); });
 }
@@ -802,8 +950,13 @@ async function importerAliments(fichier) {
     for (const { locale, fichier: f } of c.differentes) fiches.enregistrer(corrigerFiche(locale, f, now));
     for (const { fichier: m } of c.menusDifferents) menus.enregistrer(m);
   }
+  // photos : ajoutées là où il n'y en a pas ; une photo du téléphone n'est jamais remplacée
+  let nbPhotos = 0;
+  try {
+    for (const p of c.photos) if (!(await photos.lire(p.aliment_id, p.sorte))) { await photos.ecrire(p.aliment_id, p.sorte, depuisTexte(p.jpeg)); nbPhotos++; }
+  } catch { alert("Les aliments sont importés, mais pas toutes les photos."); }
   render();
-  snackbar([`${c.nouvelles.length} aliment(s) ajouté(s)`, `${c.identiques} déjà identique(s)`,
+  snackbar([`${c.nouvelles.length} aliment(s) ajouté(s)`, nbPhotos ? `${nbPhotos} photo(s)` : null, `${c.identiques} déjà identique(s)`,
     c.differentes.length ? `${c.differentes.length} ${prendre ? "remplacé(s)" : "gardé(s) tels quels"}` : null,
     c.menusNouveaux.length ? `${c.menusNouveaux.length} menu(s) ajouté(s)` : null].filter(Boolean).join(" · "), () => {}, "OK", 8000);
 }
@@ -884,6 +1037,8 @@ document.querySelectorAll(".onglets button").forEach((b) => b.addEventListener("
   allerA(b.dataset.onglet);
 }));
 $("enregistrer").addEventListener("click", enregistrer);
+$("effacer").addEventListener("click", effacerSaisie);
+$("dialogue-photo").addEventListener("click", () => $("dialogue-photo").close());
 // Tant que rien n'est commencé, l'heure proposée suit l'horloge ; dès qu'un type est choisi, elle est figée.
 function rafraichirHeure() {
   if (edition || f.groupe || f.heureTouchee) return;
@@ -928,7 +1083,8 @@ function reprendreBrouillon() {
   const ed = b.editionId ? journal.courantes().find((s) => s.id === b.editionId) : null;
   if (b.editionId && !ed) { brouillon.effacer(); return; } // la saisie corrigée a été supprimée entre-temps
   edition = ed; f = { ...formVide(), ...b.f };
-  if (b.fiche) ficheOuverte = { ...b.fiche, erreur: "" };
+  if (b.f.motif && !b.f.motifs) f.motifs = [b.f.motif]; // brouillon d'avant D92
+  if (b.fiche) { ficheOuverte = { ...b.fiche, erreur: "" }; ficheOuverte.b.id ??= b.fiche.fiche?.aliment_id || crypto.randomUUID(); }
   repris = { commenceLe: b.commenceLe };
 }
 
@@ -939,6 +1095,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 demanderPersistance();
 reprendreBrouillon();
 render();
+oublierPhotosSansFiche();
 chargerCommune();
 if (!reglages.lire().appareil) demanderNom();
 else montrerInfos();

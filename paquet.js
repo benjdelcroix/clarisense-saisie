@@ -1,19 +1,22 @@
 // Paquet de fiches (D85, D91) : sauvegarde des aliments et des menus habituels dans un fichier, et passage d'un téléphone à l'autre.
-// Pas de repas, pas de date de saisie, pas de photo. Rien n'est fusionné en silence : une valeur différente est montrée au parent,
+// Pas de repas, pas de date de saisie. Les photos des fiches y sont (D92). Rien n'est fusionné en silence : une valeur différente est montrée au parent,
 // qui choisit ; par défaut, ce qui est sur le téléphone est gardé (D79).
 import { erreurFiche, corrigerFiche } from "./fiches.js";
 import { cle } from "./aliments.js";
 
 export const SCHEMA_PAQUET = "clarisense-aliments-1";
 const CHAMPS_FICHE = ["aliment_id", "fiche_version", "nom", "etat_preparation", "glucides_100g", "sucres_100g", "source_nutritionnelle",
-  "source_date", "portions", "resucrage", "favori", "masquee", "modifieLe"];
-const TEXTE_MAX = 300; // aucun champ long : ni photo ni contenu caché
+  "source_date", "portions", "resucrage", "repas", "favori", "masquee", "modifieLe"];
+const TEXTE_MAX = 300; // aucun champ long dans une fiche ou un menu
+const PHOTO_MAX = 1_400_000; // caractères, pour une photo réduite par l'app
 
 const garder = (o, champs) => Object.fromEntries(champs.filter((k) => k in o).map((k) => [k, o[k]]));
 
-export function genererPaquet(fiches, menus, appareil, now) {
+/** photos : [{ aliment_id, sorte, jpeg }] (texte, voir photos.js). */
+export function genererPaquet(fiches, menus, appareil, now, photos = []) {
   return { schema: SCHEMA_PAQUET, exporte_le: new Date(now).toISOString(), appareil: appareil || "",
-    fiches: fiches.map((f) => garder(f, CHAMPS_FICHE)), menus: menus.map((m) => garder(m, ["id", "nom", "lignes", "modifieLe"])) };
+    fiches: fiches.map((f) => garder(f, CHAMPS_FICHE)), menus: menus.map((m) => garder(m, ["id", "nom", "lignes", "modifieLe"])),
+    ...(photos.length ? { photos } : {}) };
 }
 
 export function nomPaquet(appareil, now) {
@@ -32,7 +35,8 @@ export function lirePaquet(texte) {
     throw new Error("Ce fichier n'est pas une sauvegarde d'aliments ClariSense.");
   }
   const long = (v) => (typeof v === "string" ? v.length > TEXTE_MAX : v && typeof v === "object" ? Object.values(v).some(long) : false);
-  if (long(d)) throw new Error("Fichier refusé : il contient un texte trop long pour une fiche d'aliment.");
+  const { photos: images = [], ...reste } = d;
+  if (long(reste)) throw new Error("Fichier refusé : il contient un texte trop long pour une fiche d'aliment.");
   const fiches = d.fiches.map((f) => garder(f, CHAMPS_FICHE));
   for (const f of fiches) {
     const e = typeof f.aliment_id !== "string" || !f.aliment_id ? "fiche sans identifiant" : erreurFiche({ ...f, portions: f.portions || [] });
@@ -43,7 +47,12 @@ export function lirePaquet(texte) {
       lignes: m.lignes.filter((l) => l && typeof l.aliment_id === "string").map((l) => ({ aliment_id: l.aliment_id, nom: String(l.nom || ""),
         portion: l.portion && typeof l.portion.g === "number" ? { nom: String(l.portion.nom || ""), g: l.portion.g } : null,
         par: ["poids", "glucides", "portions"].includes(l.par) ? l.par : "poids", valeur: typeof l.valeur === "number" ? l.valeur : null })) }));
-  return { appareil: String(d.appareil || ""), exporte_le: d.exporte_le || "", fiches, menus };
+  const ids = new Set(fiches.map((f) => f.aliment_id));
+  // une photo = un JPEG fait par l'app, rattaché à une fiche du fichier ; tout autre contenu est ignoré
+  const photos = (Array.isArray(images) ? images : []).filter((p) => p && ids.has(p.aliment_id) && ["emballage", "tableau"].includes(p.sorte)
+    && typeof p.jpeg === "string" && p.jpeg.length <= PHOTO_MAX && p.jpeg.startsWith("/9j/") && /^[A-Za-z0-9+/]+={0,2}$/.test(p.jpeg))
+    .map((p) => ({ aliment_id: p.aliment_id, sorte: p.sorte, jpeg: p.jpeg }));
+  return { appareil: String(d.appareil || ""), exporte_le: d.exporte_le || "", fiches, menus, photos };
 }
 
 /**
@@ -58,7 +67,7 @@ export function comparer(locales, menusLocaux, paquet, now) {
   const r = { nouvelles: [], differentes: [], identiques: 0, menusNouveaux: [], menusDifferents: [], menusIdentiques: 0 };
   for (const f of paquet.fiches) {
     const locale = parId.get(f.aliment_id) || parNom.get(cle(f.nom));
-    if (!locale) { r.nouvelles.push({ ...f, portions: f.portions || [], favori: !!f.favori, resucrage: !!f.resucrage, masquee: !!f.masquee }); continue; }
+    if (!locale) { r.nouvelles.push({ ...f, portions: f.portions || [], favori: !!f.favori, resucrage: !!f.resucrage, repas: f.repas !== false, masquee: !!f.masquee }); continue; }
     correspondance.set(f.aliment_id, locale.aliment_id);
     const valeurs = { nom: f.nom, etat_preparation: f.etat_preparation, glucides_100g: f.glucides_100g, sucres_100g: f.sucres_100g ?? null,
       source_nutritionnelle: f.source_nutritionnelle, source_date: f.source_date ?? null, portions: f.portions || [] };
@@ -73,5 +82,6 @@ export function comparer(locales, menusLocaux, paquet, now) {
     else if (JSON.stringify(locale.lignes) === JSON.stringify(mm.lignes)) r.menusIdentiques++;
     else r.menusDifferents.push({ locale, fichier: { ...mm, id: locale.id } });
   }
+  r.photos = (paquet.photos || []).map((p) => ({ ...p, aliment_id: correspondance.get(p.aliment_id) || p.aliment_id }));
   return r;
 }

@@ -31,7 +31,8 @@
   <div id="pied-noter" class="pied" hidden>
     <p id="pied-total" class="pied-total" hidden></p>
     <p id="erreur" class="erreur"></p>
-    <button id="enregistrer" class="bouton-principal" type="button">Enregistrer</button>
+    <div class="pied-boutons"><button id="effacer" class="bouton-effacer" type="button" hidden>Effacer</button>
+      <button id="enregistrer" class="bouton-principal" type="button">Enregistrer</button></div>
   </div>
   <nav class="onglets">
     <button type="button" data-onglet="noter"><span class="icone">＋</span>Noter</button>
@@ -47,18 +48,7 @@
       <div class="actions"><button class="bouton-principal" value="ok">Compris</button></div>
     </form>
   </dialog>
-  <dialog id="dialogue-voix" class="dialogue-voix" aria-labelledby="voix-titre">
-    <h2 id="voix-titre">Dicter</h2>
-    <p id="voix-etat" class="aide" role="status"></p>
-    <p id="voix-entendu" class="voix-entendu"></p>
-    <p id="voix-valeur" class="voix-valeur"></p>
-    <p id="voix-info" class="discret"></p>
-    <div class="voix-actions">
-      <button id="voix-confirmer" type="button" class="bouton-principal">Confirmer</button>
-      <button id="voix-reessayer" type="button" class="bouton-texte">Réessayer</button>
-      <button id="voix-annuler" type="button" class="bouton-texte">Annuler</button>
-    </div>
-  </dialog>
+  <dialog id="dialogue-photo" class="dialogue-photo" aria-label="Photo agrandie"><img id="photo-grande" alt=""><button type="button" class="bouton-principal">Fermer</button></dialog>
   <dialog id="dialogue-nom">
     <form method="dialog">
       <h2>Qui utilise ce téléphone ?</h2>
