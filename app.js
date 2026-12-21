@@ -8,6 +8,7 @@ import { fiches, ETATS, SOURCES, erreurFiche, provenance, nouvelleFiche, corrige
   homonyme } from "./fiches.js";
 import { lireHeure, instantDe, maintenant } from "./heure.js";
 import { brouillon, aGarder } from "./brouillon.js";
+import { NUMERO, PUBLIEE } from "./version.js";
 import { menus, menuDepuisLignes, lignesDuMenu } from "./menus.js";
 import { genererPaquet, nomPaquet, lirePaquet, comparer } from "./paquet.js";
 import { habituels, TYPES_HABITUELS, memeHabituel, instantDuJour, dejaNote, saisieDe } from "./habituels.js";
@@ -162,7 +163,6 @@ function erreur(now) {
   }[f.groupe];
   if (e) return e;
   if (instantChoisi(now) == null) return "Heure en heures et minutes, ex. 23:40.";
-  if (aVenir(now) && !PREVISIBLES.includes(typeChoisi())) return "L'heure choisie est dans le futur : ceci se note une fois fait.";
   if (instantChoisi(now) > now + PREVU_MAX) return "Date trop lointaine : 60 jours au plus.";
   return null;
 }
@@ -310,10 +310,10 @@ function vueHabituels() {
   return section("Habituels du jour", ...l.map((h) => {
     const i = instantDuJour(h, now, ZONE);
     const s = dejaNote(h, saisies, i);
-    const etat = !s ? `à cocher · ${quandTexte(i)}` : s.statut === "prevu" ? `prévu · ${quandTexte(s.instant)}, à confirmer après` : `noté · ${quandTexte(s.instant)}`;
+    const etat = !s ? `à cocher · ${quandTexte(i)}` : s.statut === "prevu" && finDe(s) > now + MIN ? `noté pour ${quandTexte(s.instant)}` : `noté · ${quandTexte(s.instant)}`;
     return el("div", { class: "habituel" },
       el("button", { type: "button", class: "case", "aria-pressed": String(!!s), disabled: !!s, onclick: () => cocherHabituel(h, i) },
-        el("span", { class: "case-coche", "aria-hidden": "true" }, !s ? "" : s.statut === "prevu" ? "…" : "✓"),
+        el("span", { class: "case-coche", "aria-hidden": "true" }, !s ? "" : "✓"),
         el("span", {}, el("b", {}, libelleHabituel(h)), el("span", { class: "sous" }, etat))),
       el("button", { type: "button", class: "suppr", "aria-label": `Retirer des habituels : ${libelleHabituel(h)}`, onclick: () => {
         if (confirm(`Retirer « ${libelleHabituel(h)} à ${h.heure} » des habituels ? Ce qui est déjà noté ne change pas.`)) { habituels.retirer(h.id); render(); } } }, "✕"));
@@ -324,34 +324,23 @@ function cocherHabituel(h, i) {
   const s = saisieDe(h, i, crypto.randomUUID(), now);
   s.statut = statutA(finDe(s), now);
   // une touche par erreur ne doit pas noter une dose : toujours une question
-  if (!confirm(s.statut === "prevu" ? `Prévoir : ${libelleHabituel(h)}, ${quandTexte(i)} ?\n\nCe n'est pas encore noté comme fait : vous le confirmerez ensuite.`
-    : `Noter comme fait : ${libelleHabituel(h)}, ${quandTexte(i)} ?`)) return;
+  if (!confirm(`Noter : ${libelleHabituel(h)}, ${quandTexte(i)} ?`)) return;
   const v = journal.enregistrer(s);
   render();
-  snackbar(`${s.statut === "prevu" ? "Prévu" : "Enregistré"} · ${resume(s)}`, () => { journal.supprimer(v); render(); });
+  snackbar(`Enregistré · ${resume(s)}`, () => { journal.supprimer(v); render(); });
 }
 
-const prevus = () => journal.courantes().filter((s) => s.statut === "prevu").sort((a, b) => a.instant - b.instant);
+// D93 : une saisie à une heure future est enregistrée comme les autres, sans confirmation ; c'est au parent de la
+// corriger ou de l'effacer si l'événement n'a pas lieu. Elle reste ici tant que son heure n'est pas passée.
+const aVenirListe = (now) => journal.courantes().filter((s) => finDe(s) > now + MIN).sort((a, b) => a.instant - b.instant);
 function vuePrevus() {
-  const now = Date.now();
-  const l = prevus();
+  const l = aVenirListe(Date.now());
   if (!l.length) return null;
-  const passe = l.filter((s) => finDe(s) <= now + MIN), futur = l.filter((s) => finDe(s) > now + MIN);
-  const ligne = (s, fini) => el("div", { class: "prevu" },
+  return section("À venir", ...l.map((s) => el("div", { class: "prevu" },
     el("div", {}, el("b", {}, resume(s)), el("div", { class: "sous" }, quandTexte(s.instant) + (s.fin != null ? ` → ${fmtHeure.format(s.fin)}` : ""))),
     el("div", { class: "prevu-actions" },
-      fini ? el("button", { type: "button", class: "puce", onclick: () => confirmerPrevu(s) }, "✓ Fait comme prévu") : null,
       el("button", { type: "button", class: "puce", onclick: () => corrigerSaisie(s) }, "Modifier"),
-      el("button", { type: "button", class: "puce", onclick: () => supprimer(s) }, fini ? "Pas fait" : "Retirer")));
-  return el("div", {},
-    passe.length ? section("À confirmer", ...passe.map((s) => ligne(s, true))) : null,
-    futur.length ? section("Prévu", ...futur.map((s) => ligne(s, false))) : null);
-}
-function confirmerPrevu(s) {
-  const now = Date.now();
-  journal.enregistrer({ ...s, statut: "fait", confirmeLe: now, modifieLe: now });
-  render();
-  snackbar(`Confirmé · ${resume(s)}`, () => { journal.restaurer(s); render(); });
+      el("button", { type: "button", class: "puce", onclick: () => supprimer(s) }, "Effacer")))));
 }
 
 /** Efface toute la saisie en cours ; « Annuler » la ramène. */
@@ -732,14 +721,14 @@ function majPied() {
     bouton.disabled = true; bouton.dataset.etat = "enregistre"; bouton.textContent = "✓ Enregistré";
   } else {
     bouton.disabled = !!e; bouton.dataset.etat = e ? "incomplet" : "pret";
-    bouton.textContent = `${e && f.groupe ? "À compléter" : f.groupe && aVenir(now) ? "Prévoir" : edition ? (edition.statut === "prevu" ? "Enregistrer comme fait" : "Enregistrer la correction") : "Enregistrer"}${quand ? " · " + quand : ""}`;
+    bouton.textContent = `${e && f.groupe ? "À compléter" : edition ? "Enregistrer la correction" : "Enregistrer"}${quand ? " · " + quand : ""}`;
   }
   garderBrouillon();
   $("effacer").hidden = !f.groupe || !!edition;
   const pour = $("pour");
   if (pour) pour.textContent = i != null ? `Pour ${f.precision !== "exacte" ? "≈ " : ""}${jourLibelle(i)} ${fmtHeure.format(i)}`
-    + (f.groupe && !e && aVenir(now) ? ". Prévu : à confirmer une fois fait, pas compté avant."
-      : f.jour == null && jourLibelle(i) === "hier" && (!f.groupe || PREVISIBLES.includes(typeChoisi())) ? ". Pour le prévoir, touchez « Aujourd'hui »." : "") : "";
+    + (f.groupe && !e && aVenir(now) ? ". À l'avance : à modifier ou effacer si ça ne se fait pas."
+      : f.jour == null && jourLibelle(i) === "hier" && (!f.groupe || PREVISIBLES.includes(typeChoisi())) ? ". Si c'est à venir, touchez « Aujourd'hui »." : "") : "";
   const fd = $("fin-duree");
   if (fd) { const d = dureeChoisie(); fd.textContent = d && i != null ? `${fmtHeure.format(i)} → ${fmtHeure.format(i + d * MIN)} · ${d >= 60 ? `${Math.floor(d / 60)} h ${d % 60 ? String(d % 60).padStart(2, "0") : ""}`.trim() : `${d} min`}` : ""; }
   const t = $("pied-total");
@@ -787,7 +776,7 @@ function enregistrer() {
   edition = null; f = formVide(); repris = null; brouillon.effacer();
   confirmeJusqua = Date.now() + 3000; setTimeout(majPied, 3100);
   if (ancien) allerA("journal"); else { render(); $("ecran").scrollTop = 0; }
-  snackbar(`${s.statut === "prevu" ? "Prévu" : ancien ? (ancien.statut === "prevu" ? "Confirmé" : "Corrigé") : "Enregistré"} · ${resume(s)}`, () => {
+  snackbar(`${ancien ? "Corrigé" : "Enregistré"} · ${resume(s)}`, () => {
     if (ancien) journal.restaurer(ancien); else journal.supprimer(enregistree);
     render();
   });
@@ -862,7 +851,7 @@ function bandeauEnCours() {
 
 function vueJournal() {
   const r = reglages.lire();
-  const saisies = journal.courantes().filter((s) => s.statut !== "prevu");
+  const saisies = journal.courantes().filter((s) => finDe(s) <= Date.now() + MIN); // à venir : affichées au-dessus
   const dernier = r.dernierExport ?? null;
   const nouvelles = journal.toutes().filter((s) => dernier == null || s.modifieLe > dernier).length;
   const ancien = dernier == null || Date.now() - dernier > 48 * 3600000;
@@ -1063,6 +1052,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { th
 // installation : sur iPhone, l'app de l'écran d'accueil a son propre stockage, séparé de Safari
 // D90 : les deux messages (carnet de recherche, installation) passent dans l'icône ⓘ ; montrés d'office une fois.
 const installee = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+$("version-app").textContent = `v${NUMERO}`;
+$("version-infos").textContent = `Version ${NUMERO} · ${PUBLIEE}`;
 $("bouton-infos").addEventListener("click", () => $("dialogue-infos").showModal());
 $("dialogue-infos").addEventListener("close", () => reglages.modifier({ infosVues: true }));
 const montrerInfos = () => { if (!reglages.lire().infosVues || !installee) $("dialogue-infos").showModal(); };

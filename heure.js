@@ -31,13 +31,16 @@ function aLaDate(date, heure, timeZone) {
 
 /**
  * Instant de l'événement.
- * jour = null : aujourd'hui ; si l'heure est postérieure à maintenant (plus d'une minute), c'est la veille.
+ * jour = null : la dernière fois qu'il a été cette heure-là (« 23:40 » tapé à 2 h = hier 23:40), sauf si cette heure
+ *   arrive dans moins de PROCHE (« 00:30 » tapé à minuit = dans 30 min, donc prévu ; D93). Une minute de tolérance.
  * jour = « AAAA-MM-JJ » : ce jour-là.
  */
+export const PROCHE = 3 * 3600000;
 export function instantDe(heure, jour, now, timeZone) {
   const h = lireHeure(heure);
   if (!h) return null;
   if (jour) return aLaDate(jour, h, timeZone);
-  const auj = aLaDate(local(now, timeZone).date, h, timeZone);
-  return auj > now + 60000 ? aLaDate(local(now - 86400000, timeZone).date, h, timeZone) : auj;
+  const jours = [-1, 0, 1].map((d) => aLaDate(local(now + d * 86400000, timeZone).date, h, timeZone));
+  const avenir = jours.find((x) => x > now + 60000 && x <= now + PROCHE);
+  return avenir ?? jours.filter((x) => x <= now + 60000).at(-1);
 }

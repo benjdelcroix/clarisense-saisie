@@ -16,6 +16,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .logotype { font-size: 22px; font-weight: 700; }
 .clari { color: var(--rose); }
 .appareil { font-size: 13px; font-weight: 700; color: var(--ardoise); }
+.version { font-size: 12px; color: var(--ardoise); margin-left: 6px; }
 .bandeau, .conseil {
   margin: 8px 0 0; padding: 8px 14px; font-size: 14px; line-height: 20px;
   background: var(--brume); border: 1px solid var(--trait); border-radius: 12px;

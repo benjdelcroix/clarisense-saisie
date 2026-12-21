@@ -1,4 +1,4 @@
-// Export au format saisie-app-6 (docs/CONTRAT_EXPORT_SAISIE_v4.md), lu par Warehouse.ingest_app_export (Python).
+// Export au format saisie-app-7 (docs/CONTRAT_EXPORT_SAISIE_v4.md), lu par Warehouse.ingest_app_export (Python).
 // Un export = instantané complet du téléphone, TOUTES les versions de chaque saisie, une ligne par version,
 // suppressions comprises : réexporter ne crée jamais de doublon, et rien ne disparaît en silence.
 // Contrat partagé : test/export.test.mjs doit reproduire ../tests/fixtures/app_export_contrat_v6.csv.
@@ -8,9 +8,11 @@
 // v5 = mêmes colonnes ; aliments aussi sur un resucrage, avec portion, glucides donnés et champ tapé (D85, D86).
 //      Jamais de photo dans l'export d'analyse.
 // v6 = v5 + statut (fait, prevu) ; plusieurs motifs de resucrage, séparés par « | » (D92).
+// v7 = mêmes colonnes ; tout type peut être noté à l'avance. « prevu » = écrit avant l'heure de l'événement, et compte
+// comme les autres (pas de confirmation) : c'est au parent de l'effacer ou le corriger s'il n'a pas lieu (D93).
 import { resumeAliments, glucidesAliment } from "./aliments.js";
 
-export const SCHEMA = "saisie-app-6";
+export const SCHEMA = "saisie-app-7";
 export const PRECISIONS = { exacte: "Heure exacte", "15min": "À 15 min près", "60min": "À l'heure près" };
 export const COLONNES = [
   "id", "appareil_id", "appareil", "type", "date", "heure", "instant_utc", "fin_utc", "valeur", "unite", "detail",
@@ -21,8 +23,6 @@ export const MOTIFS = ["hypo_ressentie", "alarme", "valeur_basse", "au_doigt", "
 /** Motifs d'un resucrage, dans l'ordre de la liste (avant D92, une saisie n'en avait qu'un). */
 export const motifsDe = (s) => { const l = s.motifs ?? (s.motif ? [s.motif] : []); return MOTIFS.filter((m) => l.includes(m)); };
 
-/** Types qui peuvent être notés à l'avance. Une mesure, un resucrage ou une insuline rapide ne se prévoient pas. */
-export const PREVISIBLES = ["insuline_lente", "repas", "activite", "note"];
 export const finDe = (s) => s.fin ?? s.instant;
 
 export const TYPES = {
@@ -34,6 +34,8 @@ export const TYPES = {
   activite: { libelle: "Activité", unite: "" },
   note: { libelle: "Note", unite: "" },
 };
+/** Types qui peuvent être notés à l'avance (D93 : tous). */
+export const PREVISIBLES = Object.keys(TYPES);
 
 /** Date et heure locales dans le fuseau donné : { date: "2026-01-05", heure: "03:15" }. */
 export function local(ms, timeZone) {
